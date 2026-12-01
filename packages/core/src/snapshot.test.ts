@@ -17,9 +17,14 @@ import {
   parseEventListFromHtml,
   parseStreamLinksFromHtml,
   parseEventDate,
+  parseLivetvUtcOffset,
   LIVETV_SOURCE_ID,
 } from "./connectors/livetv.js";
-import { extractAliezM3u8FromHtml, extractGenericM3u8FromHtml } from "./embed-resolver.js";
+import {
+  extractAliezM3u8FromHtml,
+  extractGenericM3u8FromHtml,
+  findPlayerIframe,
+} from "./embed-resolver.js";
 import { categorizeEvent, groupByCategory, groupByDate, dayLabel } from "./categories.js";
 
 const FIXTURES = path.join(import.meta.dir, "__fixtures__");
@@ -43,6 +48,24 @@ describe("parseEventListFromHtml — real fixture", () => {
       expect(e.name.length).toBeGreaterThan(0);
       expect(e.url).toContain("/eventinfo/");
     }
+  });
+
+  test("reads the page time zone and converts start times to UTC", async () => {
+    const html = await fixture("event-list.html");
+    expect(parseLivetvUtcOffset(html)).toBe(60);
+    const events = parseEventListFromHtml(html);
+    const timed = events.filter((e) => e.date && e.time);
+    expect(timed.length).toBeGreaterThan(0);
+    for (const e of timed) {
+      expect(e.startsAt).not.toBeNull();
+      const [h, m] = e.time.split(":").map(Number);
+      const utc = new Date(e.startsAt!);
+      expect((utc.getUTCHours() * 60 + utc.getUTCMinutes() + 60) % 1440).toBe((h * 60 + m) % 1440);
+    }
+  });
+
+  test("no time zone on the page → no startsAt", () => {
+    expect(parseLivetvUtcOffset("<html></html>")).toBeNull();
   });
 
   test("correctly identifies live vs upcoming events", async () => {
@@ -222,6 +245,31 @@ describe("extractAliezM3u8FromHtml", () => {
   test("returns null for HTML with no pl.init call", () => {
     const html = `<html><body><p>No player here.</p></body></html>`;
     expect(extractAliezM3u8FromHtml(html)).toBeNull();
+  });
+});
+
+describe("tvope embed (livetv webplayer2.php?t=tvope)", () => {
+  const PAGE = "https://livetv.sx/webplayer2.php?t=tvope&c=269469&lang=en";
+
+  test("webplayer page has no m3u8 itself but points at the p2p player iframe", async () => {
+    const html = await fixture("tvope-webplayer.html");
+    expect(extractGenericM3u8FromHtml(html)).toBeNull();
+    expect(findPlayerIframe(html, PAGE)).toBe("https://emb.tvp27.xyz/p2p/?id=269469");
+  });
+
+  test("p2p player page carries the HLS URL", async () => {
+    const html = await fixture("tvope-p2p-player.html");
+    expect(extractGenericM3u8FromHtml(html)).toMatch(
+      /^https:\/\/[a-z0-9.]+\/hls\/streama269469\/index\.m3u8\?cst=[a-f0-9]+$/,
+    );
+  });
+
+  test("skips ad and analytics iframes", () => {
+    const html = `<iframe src="//ads.example.me//getbanner.php?zone_id=1"></iframe>
+      <iframe src="https://www.googletagmanager.com/ns.html"></iframe>
+      <iframe src="/player/7"></iframe>`;
+    expect(findPlayerIframe(html, "https://site.test/watch")).toBe("https://site.test/player/7");
+    expect(findPlayerIframe("<p>none</p>", "https://site.test/")).toBeNull();
   });
 });
 

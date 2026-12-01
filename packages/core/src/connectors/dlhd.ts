@@ -1,6 +1,7 @@
 import { parse } from "node-html-parser";
 import { fetchHtml } from "../http.js";
 import { toCompositeId } from "../ids.js";
+import { localToday, parseLooseDate, wallClockToUtc } from "../time.js";
 import type { EventDetail, LiveEvent, StreamLink } from "../types.js";
 import type { SourceConnector } from "./types.js";
 
@@ -8,12 +9,25 @@ export const DLHD_SOURCE_ID = "dlhd";
 
 const BASE_URL = process.env.DLHD_BASE_URL ?? "https://dlhd.pk";
 
+/** Day titles read "… - Schedule Time UK GMT": times are UK wall-clock (GMT/BST). */
+const SCHEDULE_ZONE = "Europe/London";
+
+/** DLHD has no live flag; treat an event as live from kick-off for this long. */
+const ASSUMED_LIVE_MS = 2.25 * 60 * 60 * 1000;
+
+export function isDlhdLive(startsAt: string | null, now = Date.now()): boolean {
+  if (!startsAt) return false;
+  const start = Date.parse(startsAt);
+  return now >= start && now < start + ASSUMED_LIVE_MS;
+}
+
 export interface DlhdRawEvent {
   nativeId: string;
   name: string;
   sport: string;
   time: string;
   date: string;
+  startsAt: string | null;
   isLive: boolean;
   channels: { id: string; name: string; href: string }[];
 }
@@ -29,22 +43,17 @@ export function dlhdEventNativeId(title: string, time: string): string {
   return `${t}-${slug}`;
 }
 
-function parseScheduleDay(root: ReturnType<typeof parse>, dayTitle: string): string {
-  const m = dayTitle.match(/(\d{4}-\d{2}-\d{2})/);
-  return m ? m[1] : "";
-}
-
 export function parseDlhdScheduleFromHtml(html: string, baseUrl = BASE_URL): DlhdRawEvent[] {
   const root = parse(html);
   const events: DlhdRawEvent[] = [];
-  let currentDate = new Date().toISOString().slice(0, 10);
+  let currentDate = localToday();
   let currentCategory = "";
 
   for (const el of root.querySelectorAll(
     ".schedule__dayTitle, .schedule__catHeader, .schedule__event",
   )) {
     if (el.classList.contains("schedule__dayTitle")) {
-      const parsed = parseScheduleDay(el, el.text.trim());
+      const parsed = parseLooseDate(el.text.trim());
       if (parsed) currentDate = parsed;
       continue;
     }
@@ -76,12 +85,14 @@ export function parseDlhdScheduleFromHtml(html: string, baseUrl = BASE_URL): Dlh
     if (channels.length === 0) continue;
 
     const nativeId = dlhdEventNativeId(name, time);
+    const startsAt = wallClockToUtc(currentDate, time, SCHEDULE_ZONE);
     events.push({
       nativeId,
       name,
       sport: currentCategory || "Sports",
       time,
       date: currentDate,
+      startsAt,
       isLive: false,
       channels,
     });
@@ -99,8 +110,9 @@ function toLiveEvents(raw: DlhdRawEvent[]): LiveEvent[] {
     sport: e.sport,
     time: e.time,
     date: e.date,
+    startsAt: e.startsAt,
     score: null,
-    isLive: e.isLive,
+    isLive: isDlhdLive(e.startsAt),
     url: `${BASE_URL}/`,
     posterUrl: null,
   }));
@@ -147,8 +159,9 @@ async function fetchDlhdDetail(nativeId: string): Promise<EventDetail | null> {
     sport: raw.sport,
     time: raw.time,
     date: raw.date,
+    startsAt: raw.startsAt,
     score: null,
-    isLive: raw.isLive,
+    isLive: isDlhdLive(raw.startsAt),
     url: `${BASE_URL}/`,
     posterUrl: null,
     streams,

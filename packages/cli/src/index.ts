@@ -224,7 +224,8 @@ function option<V>(value: V, label: string, hint?: string): SelectOption<V> {
 function formatEvent(event: LiveEvent): string {
   const parts: string[] = [];
   const src = SOURCE_LABELS.get(event.source) ?? event.source;
-  parts.push(`[${src}]`);
+  const extra = event.alsoOn?.length ? ` +${event.alsoOn.length}` : "";
+  parts.push(`[${src}${extra}]`);
   if (event.isLive) {
     parts.push("🔴");
   } else if (event.date) {
@@ -515,7 +516,7 @@ async function maybeSearch(
   };
 }
 
-async function pickEvent(events: LiveEvent[]): Promise<string | null> {
+async function pickEvent(events: LiveEvent[]): Promise<LiveEvent | null> {
   if (events.length === 0) {
     p.log.warn("No events match the selected filters.");
     return null;
@@ -529,17 +530,22 @@ async function pickEvent(events: LiveEvent[]): Promise<string | null> {
   });
 
   if (p.isCancel(choice)) return null;
-  return choice as string;
+  return sorted.find((e) => e.id === choice) ?? null;
 }
 
-async function pickStream(eventId: string, aceAvailable: boolean): Promise<void> {
+async function pickStream(event: LiveEvent, aceAvailable: boolean): Promise<void> {
   const spin = p.spinner();
   spin.start("Fetching stream links…");
 
   let detail: Awaited<ReturnType<typeof fetchEventDetail>>;
   try {
-    detail = await fetchEventDetail(normalizeEventId(eventId));
-    spin.stop(detail ? `Found ${detail.streams.length} stream(s)` : "No detail found");
+    detail = await fetchEventDetail(event.id, event.alsoOn);
+    const sources = 1 + (event.alsoOn?.length ?? 0);
+    spin.stop(
+      detail
+        ? `Found ${detail.streams.length} stream(s)${sources > 1 ? ` from ${sources} sources` : ""}`
+        : "No detail found",
+    );
   } catch (err) {
     spin.stop("Failed to fetch streams");
     p.log.error(String(err));
@@ -642,13 +648,13 @@ async function runWithPreset(preset: FilterPreset, sourceIds: string[]): Promise
     `💾 Preset  ${describePreset(preset)}\n` + `   livetv --preset ${encodePreset(preset)}`,
   );
 
-  const eventId = await pickEvent(filtered);
-  if (!eventId) {
+  const event = await pickEvent(filtered);
+  if (!event) {
     p.cancel("Cancelled.");
     process.exit(0);
   }
 
-  await pickStream(eventId, aceAvailable);
+  await pickStream(event, aceAvailable);
 }
 
 async function interactive(): Promise<void> {
@@ -708,15 +714,15 @@ async function interactive(): Promise<void> {
 
   // ── Step 4: Event picker ──────────────────────────────────────────────────
 
-  const eventId = await pickEvent(filtered);
-  if (!eventId) {
+  const event = await pickEvent(filtered);
+  if (!event) {
     p.cancel("Cancelled.");
     process.exit(0);
   }
 
   // ── Step 5: Stream picker ─────────────────────────────────────────────────
 
-  await pickStream(eventId, aceAvailable);
+  await pickStream(event, aceAvailable);
 }
 
 // ─── Entry point ─────────────────────────────────────────────────────────────

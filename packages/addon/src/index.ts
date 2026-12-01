@@ -52,13 +52,21 @@ const DETAIL_TTL_MS = 2 * 60 * 1000;
 async function getCachedDetail(compositeId: string) {
   const cached = detailCache.get(compositeId);
   if (cached && Date.now() - cached.at < DETAIL_TTL_MS) return cached.data;
-  const data = await fetchEventDetail(compositeId);
+  // Merged events carry the same match's ids on other sources; fetch them all.
+  const alsoOn = eventsCache.find((e) => e.id === compositeId)?.alsoOn ?? [];
+  const data = await fetchEventDetail(compositeId, alsoOn);
   if (data) detailCache.set(compositeId, { data, at: Date.now() });
   return data;
 }
 
 const sourceNames = new Map(listConnectors().map((c) => [c.id, c.displayName]));
 const sourceName = (id: string) => sourceNames.get(id) ?? id;
+
+/** "LiveTV.sx + DaddyLive (DLHD)" for merged events. */
+function sourceLabel(event: { source: string; alsoOn?: string[] }): string {
+  const others = (event.alsoOn ?? []).map((id) => sourceName(id.split(":")[0]));
+  return [sourceName(event.source), ...others].join(" + ");
+}
 
 // ─── Addon manifest ──────────────────────────────────────────────────────────
 
@@ -97,7 +105,7 @@ const builder = new addonBuilder({
 builder.defineCatalogHandler(async (args: { type: string; id: string; extra?: CatalogExtra }) => {
   const events = await getCachedEvents();
   const page = filterCatalog(events, args.extra, SOURCE_IDS);
-  return { metas: page.map((e) => toMeta(e, sourceName(e.source))) };
+  return { metas: page.map((e) => toMeta(e, sourceLabel(e))) };
 });
 
 // ─── Meta handler ────────────────────────────────────────────────────────────
@@ -107,7 +115,7 @@ builder.defineMetaHandler(async (args: { type: string; id: string }) => {
   const cached = (await getCachedEvents()).find((e) => e.id === compositeId);
   const event = cached ?? (await getCachedDetail(compositeId));
   if (!event) return { meta: null };
-  return { meta: toMeta(event, sourceName(event.source)) };
+  return { meta: toMeta(event, sourceLabel(event)) };
 });
 
 // ─── Stream handler ──────────────────────────────────────────────────────────

@@ -10,6 +10,13 @@ export interface LiveEvent {
   time: string;
   /** ISO date "YYYY-MM-DD", or "" when not parseable */
   date: string;
+  /**
+   * Start instant in UTC (ISO 8601), when the source's time zone is known.
+   * The aggregator re-derives `date`/`time` from it in the local zone.
+   */
+  startsAt?: string | null;
+  /** Composite ids of the same match on other sources (set by the aggregator merge). */
+  alsoOn?: string[];
   score: string | null;
   isLive: boolean;
   url: string;

@@ -1,6 +1,7 @@
 import { parse } from "node-html-parser";
 import { fetchHtml } from "../http.js";
 import { toCompositeId } from "../ids.js";
+import { parseUtcOffset, wallClockToUtc } from "../time.js";
 import type { EventDetail, LiveEvent, StreamLink } from "../types.js";
 import type { SourceConnector } from "./types.js";
 
@@ -79,8 +80,18 @@ function tagLivetvEvents(events: Omit<LiveEvent, "source">[]): LiveEvent[] {
   }));
 }
 
+/**
+ * livetv.sx renders times in the visitor's zone and states it in the header:
+ * `<a href="/enx/userinfoedit/#timezone">UTC +1</a>`. Returns minutes east of UTC.
+ */
+export function parseLivetvUtcOffset(html: string): number | null {
+  const m = html.match(/userinfoedit\/#timezone["'][^>]*>\s*([^<]+)</i);
+  return m ? parseUtcOffset(m[1]) : null;
+}
+
 export function parseEventListFromHtml(html: string, baseUrl = BASE_URL): LiveEvent[] {
   const root = parse(html);
+  const offset = parseLivetvUtcOffset(html);
   const events: Omit<LiveEvent, "source">[] = [];
   const seen = new Set<string>();
 
@@ -108,6 +119,7 @@ export function parseEventListFromHtml(html: string, baseUrl = BASE_URL): LiveEv
       sport: meta.sport,
       time: meta.time,
       date: meta.date,
+      startsAt: offset === null ? null : wallClockToUtc(meta.date, meta.time, offset),
       score: meta.score,
       isLive: meta.isLive,
       url: absoluteUrl(href, baseUrl),

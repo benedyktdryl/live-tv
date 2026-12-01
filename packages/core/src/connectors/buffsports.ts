@@ -18,6 +18,7 @@ export interface BuffsportsRawEvent {
   sport: string;
   time: string;
   date: string;
+  startsAt: string | null;
   isLive: boolean;
   path: string;
 }
@@ -55,15 +56,21 @@ export function parseBuffsportsEventListFromHtml(
     const sportMatch = sportClass.match(/buffstreams\s+\S+\s+(\S+)/);
     const sport = sportMatch ? sportMatch[1] : "Soccer";
 
-    const timeEl = anchor.querySelector("span[content]");
+    const timeEl = anchor.querySelector("time[content]") ?? anchor.querySelector("span[content]");
     const iso = timeEl?.getAttribute("content") ?? "";
     let time = "";
     let date = "";
+    let startsAt: string | null = null;
     if (iso) {
       const m = iso.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
       if (m) {
         date = m[1];
         time = m[2];
+      }
+      // Only trust instants with an explicit zone ("…+00:00" / "…Z").
+      if (/(?:Z|[+-]\d{2}:?\d{2})$/.test(iso)) {
+        const parsed = Date.parse(iso);
+        if (!Number.isNaN(parsed)) startsAt = new Date(parsed).toISOString();
       }
     } else {
       const timeSpan = anchor.querySelector("span.w5m8n4e2u0");
@@ -80,6 +87,7 @@ export function parseBuffsportsEventListFromHtml(
       sport,
       time,
       date,
+      startsAt,
       isLive,
       path: href,
     });
@@ -97,6 +105,7 @@ function toLiveEvents(raw: BuffsportsRawEvent[]): LiveEvent[] {
     sport: e.sport,
     time: e.time,
     date: e.date,
+    startsAt: e.startsAt,
     score: null,
     isLive: e.isLive,
     url: `${BASE_URL}${e.path}`,

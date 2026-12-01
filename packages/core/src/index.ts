@@ -13,3 +13,5 @@ export * from "./resolver.js";
 export * from "./embed-resolver.js";
 export * from "./categories.js";
 export * from "./text.js";
+export * from "./time.js";
+export * from "./merge.js";

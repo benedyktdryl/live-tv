@@ -10,7 +10,9 @@
  *              → regex pl.init('//HOST/hls/STREAM/index.m3u8?cst=TOKEN')
  *   voodc    → fetch voodc.com/embed/CHANNEL_ID
  *              → generic m3u8 regex
- *   generic  → fetch the embed page, look for any .m3u8 URL
+ *   generic  → fetch the embed page, look for any .m3u8 URL; if none, follow
+ *              the player iframe one level (tvope: webplayer2.php → emb.…/p2p/
+ *              whose HTML carries `"stream":"//HOST/hls/…/index.m3u8?cst=…"`)
  *
  * Returns a fully qualified https:// URL or null (caller falls back to browser).
  */
@@ -22,10 +24,10 @@ const HEADERS = {
   Referer: "https://livetv.sx/",
 };
 
-async function fetchEmbed(url: string): Promise<string | null> {
+async function fetchEmbed(url: string, referer = HEADERS.Referer): Promise<string | null> {
   try {
     const res = await fetch(url, {
-      headers: HEADERS,
+      headers: { ...HEADERS, Referer: referer },
       signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
       // @ts-ignore — Bun-specific TLS option
       tls: { rejectUnauthorized: false },
@@ -71,6 +73,27 @@ export function extractGenericM3u8FromHtml(html: string): string | null {
   return null;
 }
 
+/** Iframes that are ads/analytics rather than the video player. */
+const NON_PLAYER_IFRAME_RE =
+  /getbanner|googletag|doubleclick|\/ads?[./]|facebook\.com|twitter\.com/i;
+
+/**
+ * Pure: the src of the first iframe that looks like a video player, resolved
+ * against the page URL. Exported for snapshot testing.
+ */
+export function findPlayerIframe(html: string, pageUrl: string): string | null {
+  for (const m of html.matchAll(/<iframe\b[^>]*\bsrc=["']([^"']+)["']/gi)) {
+    const src = m[1].trim();
+    if (!src || src.startsWith("about:") || NON_PLAYER_IFRAME_RE.test(src)) continue;
+    try {
+      return new URL(src.startsWith("//") ? `https:${src}` : src, pageUrl).href;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
 async function extractAliezStream(channelId: string): Promise<string | null> {
   const html = await fetchEmbed(`https://emb.apl408.me/player/live.php?id=${channelId}`);
   if (!html) return null;
@@ -81,7 +104,14 @@ async function extractGenericEmbed(embedUrl: string): Promise<string | null> {
   const full = embedUrl.startsWith("//") ? "https:" + embedUrl : embedUrl;
   const html = await fetchEmbed(full);
   if (!html) return null;
-  return extractGenericM3u8FromHtml(html);
+  const direct = extractGenericM3u8FromHtml(html);
+  if (direct) return direct;
+
+  // One hop into the player iframe (e.g. tvope → emb.tvp27.xyz/p2p/?id=…).
+  const iframe = findPlayerIframe(html, full);
+  if (!iframe) return null;
+  const inner = await fetchEmbed(iframe, full);
+  return inner ? extractGenericM3u8FromHtml(inner) : null;
 }
 
 /**

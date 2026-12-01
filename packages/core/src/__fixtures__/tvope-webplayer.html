@@ -1,0 +1,361 @@
+<html>
+<head>
+
+<title>LiveTV / WebPlayer</title>
+
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; CHARSET=utf-8">
+
+<META name="keywords" content="internet television, free satellite tv, live sport streams, live p2p, free soccer, live football"> 
+
+<META name="description" content="Free Live Sport Streams and videos are here!">
+
+<script type="text/javascript" src="https://ajax.googleapis.com/ajax/libs/jquery/1.7.2/jquery.min.js"></script>
+
+<link rel="SHORTCUT ICON" href="//cdn.livetv927.me/favicon.ico">
+
+<LINK href="//cdn.livetv927.me/css/main.css" type="text/css" rel="stylesheet">
+
+
+<script type="text/javascript">
+
+function highlight(field) {
+        field.focus();
+        field.select();
+}
+
+
+</script>
+
+</head>
+
+	<body>
+	
+	<script type="text/javascript">		
+		// remote scripting library
+		// (c) copyright 2005 modernmethod, inc
+		var sajax_debug_mode = false;
+		var sajax_request_type = "GET";
+		var sajax_target_id = "";
+		var sajax_failure_redirect = "";
+		
+		function sajax_debug(text) {
+			if (sajax_debug_mode)
+				alert(text);
+		}
+		
+ 		function sajax_init_object() {
+ 			sajax_debug("sajax_init_object() called..")
+ 			
+ 			var A;
+ 			
+ 			var msxmlhttp = new Array(
+				'Msxml2.XMLHTTP.5.0',
+				'Msxml2.XMLHTTP.4.0',
+				'Msxml2.XMLHTTP.3.0',
+				'Msxml2.XMLHTTP',
+				'Microsoft.XMLHTTP');
+			for (var i = 0; i < msxmlhttp.length; i++) {
+				try {
+					A = new ActiveXObject(msxmlhttp[i]);
+				} catch (e) {
+					A = null;
+				}
+			}
+ 			
+			if(!A && typeof XMLHttpRequest != "undefined")
+				A = new XMLHttpRequest();
+			if (!A)
+				sajax_debug("Could not create connection object.");
+			return A;
+		}
+		
+		var sajax_requests = new Array();
+		
+		function sajax_cancel() {
+			for (var i = 0; i < sajax_requests.length; i++) 
+				sajax_requests[i].abort();
+		}
+		
+		function sajax_do_call(func_name, args) {
+			var i, x, n;
+			var uri;
+			var post_data;
+			var target_id;
+			
+			sajax_debug("in sajax_do_call().." + sajax_request_type + "/" + sajax_target_id);
+			target_id = sajax_target_id;
+			if (typeof(sajax_request_type) == "undefined" || sajax_request_type == "") 
+				sajax_request_type = "GET";
+			
+			uri = "";
+			if (sajax_request_type == "GET") {
+			
+				if (uri.indexOf("?") == -1) 
+					uri += "?rdv=" + Math.random() + "&rs=" + escape(func_name);
+				else
+					uri += "&rdv=" + Math.random() + "&rs=" + escape(func_name);
+				uri += "&rst=" + escape(sajax_target_id);
+				uri += "&rsrnd=" + new Date().getTime();
+				
+				for (i = 0; i < args.length-1; i++) 
+					uri += "&rsargs[]=" + escape(args[i]);
+
+				post_data = null;
+			} 
+			else if (sajax_request_type == "POST") {
+				post_data = "rs=" + escape(func_name);
+				post_data += "&rst=" + escape(sajax_target_id);
+				post_data += "&rsrnd=" + new Date().getTime();
+				
+				for (i = 0; i < args.length-1; i++) 
+					post_data = post_data + "&rsargs[]=" + escape(args[i]);
+			}
+			else {
+				alert("Illegal request type: " + sajax_request_type);
+			}
+			
+			x = sajax_init_object();
+			if (x == null) {
+				if (sajax_failure_redirect != "") {
+					location.href = sajax_failure_redirect;
+					return false;
+				} else {
+					sajax_debug("NULL sajax object for user agent:\n" + navigator.userAgent);
+					return false;
+				}
+			} else {
+				x.open(sajax_request_type, uri, true);
+				// window.open(uri);
+				
+				sajax_requests[sajax_requests.length] = x;
+				
+				if (sajax_request_type == "POST") {
+					x.setRequestHeader("Method", "POST " + uri + " HTTP/1.1");
+					x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+				}
+			
+				x.onreadystatechange = function() {
+					if (x.readyState != 4) 
+						return;
+
+					sajax_debug("received " + x.responseText);
+				
+					var status;
+					var data;
+					var txt = x.responseText.replace(/^\s*|\s*$/g,"");
+					status = txt.charAt(0);
+					data = txt.substring(2);
+
+					if (status == "") {
+						// let's just assume this is a pre-response bailout and let it slide for now
+					} else if (status == "-") 
+						alert("Error: " + data);
+					else {
+						if (target_id != "") 
+							document.getElementById(target_id).innerHTML = eval(data);
+						else {
+							try {
+								var callback;
+								var extra_data = false;
+								if (typeof args[args.length-1] == "object") {
+									callback = args[args.length-1].callback;
+									extra_data = args[args.length-1].extra_data;
+								} else {
+									callback = args[args.length-1];
+								}
+								callback(eval(data), extra_data);
+							} catch (e) {
+								sajax_debug("Caught error " + e + ": Could not eval " + data );
+							}
+						}
+					}
+				}
+			}
+			
+			sajax_debug(func_name + " uri = " + uri + "/post = " + post_data);
+			x.send(post_data);
+			sajax_debug(func_name + " waiting..");
+			delete x;
+			return true;
+		}
+		
+				
+		// wrapper for ajax_onlinewebplayer		
+		function x_ajax_onlinewebplayer() {
+			sajax_do_call("ajax_onlinewebplayer",
+				x_ajax_onlinewebplayer.arguments);
+		}
+		
+		</script>
+	
+	<script>
+	
+	var count = 0;
+	
+	function show_me_adext(date_server) {
+	
+		//
+		
+	}
+	
+	function ajax_onlinewebplayer(eventid, linkid){
+	
+		x_ajax_onlinewebplayer(eventid, linkid, show_me_adext);
+	
+		count++;
+	
+		if(count < 24){
+	
+			setTimeout(do_Action, 300000);
+	
+		}		
+	}
+	
+	function do_Action(){
+	
+		ajax_onlinewebplayer(733175710, 3093248);
+	
+	}
+	
+	setTimeout(do_Action, 300000);
+	
+	</script>
+	
+<table width="100%" height="100%" cellpadding=0 cellspacing=0>
+<tr>
+	<td background="//cdn.livetv927.me/img/h_bg_p.gif"  height=55>
+
+		<table width="100%">
+		<tr>
+			<td valign="top">
+	<a target="_blank" href="http://livetv.sx/en/"><img src="//cdn.livetv927.me/img/minilogo.gif" style="margin-top: 10px;"></a>
+			</td>
+			<td align="right">
+			
+				<table cellpadding=2 cellspacing=1 bgcolor="#aaaaaa">
+				<tr>
+					<td bgcolor="#ffffff">
+		<script language="JavaScript" type="text/javascript"> 
+var RndNum4NoCash = Math.round(Math.random() * 1000000000);
+document.write(
+'<iframe src="//ads.livetv927.me/getbanner.php'
++ '?zone_id=120&rnd=' + RndNum4NoCash
++ '" frameborder=0 vspace=0 hspace=0 width="728" height=90'
++ ' marginwidth=0 marginheight=0 scrolling=no></iframe>');
+// -->
+</script> 
+<noscript> 
+<iframe src="//ads.livetv927.me//getbanner.php?zone_id=120" frameborder=0 vspace=0 hspace=0 width="728" height=90
+
+marginwidth=0 marginheight=0 scrolling=no></iframe> 
+</noscript>
+					</td>
+				</tr>
+				</table>
+				
+			</td>
+		</tr>
+		</table>
+								
+	</td>
+</tr>
+<tr>
+	<td align="center">
+	
+			<script> var linkaddress = 0; </script>
+			<script src="https://emb.apl720.online/export/ltv_popup.php"></script>
+			<div id="localpp" style="position:absolute; cursor:default; width:90%; height:70%; margin:0; padding:0; z-index:999999999999999999999999999999999999;" onclick="if(linkaddress){ javascript:window.open(linkaddress,'','width='+screen.width+',height='+screen.height+',location=yes,menubar=yes,resizable=yes,scrollbars=yes,toolbar=yes').blur(); window.focus(); } this.style.display = 'none';"></div>		
+
+
+			<table style="margin-top: 5px; margin-bottom: 5px;" width=700 align="center" cellpadding=10 cellspacing=1 bgcolor="#aaaaaa" id="playerblock">
+			<tr>
+				<td bgcolor="#ffffff" align="center">
+								
+				<script>
+				
+				if((BrowserDetect.browser!="Explorer")){
+								
+					document.write('To view the broadcast via the WebPlayer, you must use <a target="_blank" href="http://www.microsoft.com/rus/windows/ie/default.mspx">Internet Explorer</a>.<br>Furthermore, you need to have installed software called <a target="_blank" href="http://livetv.sx/en/webtvinfo/tvope/"><b>tvope</b></a>.');
+							
+				}				
+
+				</script>							
+			<iframe allowFullScreen allow="autoplay; fullscreen" frameborder=0 marginheight=0 marginwidth=0 scrolling='no' src="//emb.tvp27.xyz/p2p/?id=269469" width="700" height="480" style="width: 700px; height: 480px">no iframe</iframe>
+				</td>
+			</tr>
+			</table>
+		
+				<center>				
+				<script>
+				
+				document.write("<iframe style='margin-top: 5px;' width=700 height=16 marginwidth=0 marginheight=0 hspace=0 vspace=0 frameborder=0 scrolling=no src='//livetv927.me/player/links/en/733175710?t=" + Math.floor(new Date().getTime() / 100000) + "'></iframe>");
+
+				</script>				
+				</center>
+			
+
+	</td>
+</tr>
+<tr>
+	<td background="//cdn.livetv927.me/img/b2.gif" height=7>
+	
+
+	</td>
+</tr>
+<tr>
+	<td height=40 bgcolor="#ffffff">
+	
+		<table width="100%">
+		<tr>
+			<td>
+			
+				<table>
+				<tr><!--
+					<td>
+					
+						Link:
+					
+					</td>
+					<td>
+					
+						<input onClick="highlight(this);" readonly type="text" size=55 value="http://link.ltv.su/3093248/en">
+					
+					</td>-->
+					<td>
+					
+						&nbsp;
+						Share:
+					
+					</td>			
+					<td>
+	
+						<a onclick="window.open(this.href, this.target, 'width=600,height=420,'+' location=yes,toolbar=no,menubar=no,status=no');return false;" title="facebook" href="http://www.facebook.com/share.php?u=http%3A%2F%2Flivetv.sx%2Fwebplayer2.php%3Ft%3Dtvope%26c%3D269469%26lang%3Den%26eid%3D733175710%26lid%3D3093248%26ci%3D1734%26si%3D41"><img src="//cdn.livetv927.me/img/sn_facebook.gif"></a>
+						<a onclick="window.open(this.href, this.target, 'width=600,height=420,'+' location=yes,toolbar=no,menubar=no,status=no');return false;" title="Twitter" href="http://twitter.com/home?status=http%3A%2F%2Flivetv.sx%2Fwebplayer2.php%3Ft%3Dtvope%26c%3D269469%26lang%3Den%26eid%3D733175710%26lid%3D3093248%26ci%3D1734%26si%3D41"><img src="//cdn.livetv927.me/img/sn_twitter.gif"></a>
+				
+					</td>
+				</tr>
+				</table>
+				
+			</td>
+			<td align="right">
+
+
+				&nbsp;
+
+			</td>
+		</tr>
+		</table>
+
+	</td>
+</tr>
+</table>
+
+
+
+</body>
+
+
+		<!-- BEGIN JS TAG - Livetv Pops < - DO NOT MODIFY -->
+		<SCRIPT SRC="http://ads.cpxinteractive.com/ttj?id=783952" TYPE="text/javascript"></SCRIPT>
+		<!-- END TAG -->
+	</html>

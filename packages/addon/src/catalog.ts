@@ -37,7 +37,9 @@ export function filterCatalog(
   if (extra?.genre) {
     const g = extra.genre.toLowerCase();
     if (sourceIds.includes(g)) {
-      filtered = filtered.filter((e) => e.source === g);
+      filtered = filtered.filter(
+        (e) => e.source === g || (e.alsoOn ?? []).some((id) => id.startsWith(`${g}:`)),
+      );
     } else {
       filtered = filtered.filter(
         (e) => categorizeEvent(e.sport).toLowerCase() === g || e.sport.toLowerCase().includes(g),

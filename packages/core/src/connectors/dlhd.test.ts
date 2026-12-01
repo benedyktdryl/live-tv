@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import path from "path";
-import { parseDlhdScheduleFromHtml, dlhdEventNativeId } from "./dlhd.js";
+import { parseDlhdScheduleFromHtml, dlhdEventNativeId, isDlhdLive } from "./dlhd.js";
 
 const FIXTURES = path.join(import.meta.dir, "../__fixtures__");
 
@@ -20,6 +20,27 @@ describe("dlhd parser", () => {
       expect(e.channels.length).toBeGreaterThan(0);
       expect(e.name.length).toBeGreaterThan(0);
     }
+  });
+
+  test("reads day titles and converts UK schedule time to UTC", async () => {
+    const html = await Bun.file(path.join(FIXTURES, "dlhd-schedule.html")).text();
+    const events = parseDlhdScheduleFromHtml(html);
+    const dates = new Set(events.map((e) => e.date));
+    expect(dates.has("2026-05-18")).toBe(true);
+    const e = events.find((x) => x.date === "2026-05-18" && x.time === "18:00");
+    if (e) expect(e.startsAt).toBe("2026-05-18T17:00:00.000Z"); // BST = UTC+1
+    for (const ev of events) {
+      if (/^\d{1,2}:\d{2}$/.test(ev.time)) expect(ev.startsAt).not.toBeNull();
+    }
+  });
+
+  test("isDlhdLive covers kick-off to ~2h after", () => {
+    const start = "2026-12-01T12:00:00.000Z";
+    const at = (iso: string) => Date.parse(iso);
+    expect(isDlhdLive(start, at("2026-12-01T11:59:00Z"))).toBe(false);
+    expect(isDlhdLive(start, at("2026-12-01T13:00:00Z"))).toBe(true);
+    expect(isDlhdLive(start, at("2026-12-01T15:00:00Z"))).toBe(false);
+    expect(isDlhdLive(null)).toBe(false);
   });
 });
 

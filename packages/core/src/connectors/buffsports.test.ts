@@ -21,6 +21,21 @@ describe("buffsports parser", () => {
     expect(arsenal!.time).toBe("20:00");
     expect(arsenal!.isLive).toBe(true);
   });
+
+  test("reads <time content> markup with an explicit offset", () => {
+    const html = `<a class="card text-primary" href="/soccer/live-gaziantep-vs-aliaga" title="Gaziantep FK v. Aliaga">
+      <span class="bufficons sport-default"></span>
+      <time class="me-2" content="2026-12-01T12:30+00:00">12:30</time> Gaziantep FK v. Aliaga</a>`;
+    const [e] = parseBuffsportsEventListFromHtml(html);
+    expect(e.date).toBe("2026-12-01");
+    expect(e.time).toBe("12:30");
+    expect(e.startsAt).toBe("2026-12-01T12:30:00.000Z");
+  });
+
+  test("zone-less legacy timestamps do not produce startsAt", async () => {
+    const html = await Bun.file(path.join(FIXTURES, "buffsports-soccer-list.html")).text();
+    expect(parseBuffsportsEventListFromHtml(html).every((e) => e.startsAt === null)).toBe(true);
+  });
 });
 
 if (process.env.SKIP_BUFFSPORTS_INTEGRATION !== "1") {
