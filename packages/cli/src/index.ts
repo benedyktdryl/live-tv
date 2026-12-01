@@ -17,6 +17,9 @@ import {
   listConnectors,
   parseSourceIds,
   normalizeEventId,
+  fitLabel,
+  displayWidth,
+  aceStreamUrl,
 } from "@live-tv/core";
 import type { LiveEvent } from "@live-tv/core";
 // @clack/prompts exports Option<V> but not under that name publicly, so define locally
@@ -62,6 +65,22 @@ function describePreset(preset: FilterPreset): string {
   return parts.join(" · ");
 }
 
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Filter by day choice. Undated events (sources that publish no schedule time,
+ * e.g. BuffStreams) are kept under "today" so they don't silently disappear.
+ */
+function filterByDay(events: LiveEvent[], day: string): LiveEvent[] {
+  if (day === "all") return events;
+  const byDate = groupByDate(events);
+  if (day === "undated") return byDate.get("") ?? [];
+  const dated = byDate.get(day) ?? [];
+  return day === todayIso() ? [...dated, ...(byDate.get("") ?? [])] : dated;
+}
+
 /** Apply a FilterPreset to an event array and return the matching subset. */
 function applyPreset(events: LiveEvent[], preset: FilterPreset): LiveEvent[] {
   let result = events;
@@ -70,11 +89,7 @@ function applyPreset(events: LiveEvent[], preset: FilterPreset): LiveEvent[] {
     result = groupByCategory(result).get(preset.sport) ?? [];
   }
 
-  if (preset.day === "undated") {
-    result = groupByDate(result).get("") ?? [];
-  } else if (preset.day !== "all") {
-    result = groupByDate(result).get(preset.day) ?? [];
-  }
+  result = filterByDay(result, preset.day);
 
   if (preset.search) {
     const q = preset.search.toLowerCase();
@@ -172,6 +187,40 @@ ${c.bold("ENVIRONMENT")}
 
 const SOURCE_LABELS = new Map(listConnectors().map((c) => [c.id, c.displayName]));
 
+// ─── Terminal-safe prompt options ─────────────────────────────────────────────
+//
+// @clack/prompts redraws a prompt by moving the cursor up one line per option.
+// A label wider than the terminal wraps onto extra rows, the redraw falls short,
+// and old frames pile up as duplicated lists while scrolling. Keep each option
+// on a single row and cap the visible window below the terminal height.
+
+/** Columns used by clack's gutter and radio marker ("│  ● "). */
+const OPTION_GUTTER = 6;
+/** Rows used by the prompt message, footer and surrounding log lines. */
+const PROMPT_CHROME_ROWS = 8;
+
+function terminalColumns(): number {
+  return process.stdout.columns && process.stdout.columns > 20 ? process.stdout.columns : 80;
+}
+
+/** How many options to show at once so the prompt never exceeds the screen. */
+function visibleItems(): number {
+  const rows = process.stdout.rows && process.stdout.rows > 0 ? process.stdout.rows : 24;
+  return Math.max(5, rows - PROMPT_CHROME_ROWS);
+}
+
+/** Build a select option whose label (plus hint when active) fits on one row. */
+function option<V>(value: V, label: string, hint?: string): SelectOption<V> {
+  const available = terminalColumns() - OPTION_GUTTER;
+  const safeHint = hint ? fitLabel(hint, Math.floor(available / 3)) : undefined;
+  const hintWidth = safeHint ? displayWidth(safeHint) + 3 : 0;
+  return {
+    value,
+    label: fitLabel(label, Math.max(10, available - hintWidth)),
+    ...(safeHint ? { hint: safeHint } : {}),
+  };
+}
+
 function formatEvent(event: LiveEvent): string {
   const parts: string[] = [];
   const src = SOURCE_LABELS.get(event.source) ?? event.source;
@@ -210,12 +259,9 @@ async function pickSources(prefs: ReturnType<typeof loadPrefs>): Promise<string[
 
   const choice = await p.multiselect({
     message: "Select stream sources:",
-    options: connectors.map((c) => ({
-      value: c.id,
-      label: c.displayName,
-      hint: c.baseUrl,
-    })),
+    options: connectors.map((c) => option(c.id, c.displayName, c.baseUrl)),
     initialValues: defaultSelected,
+    maxItems: visibleItems(),
     required: true,
   });
 
@@ -343,13 +389,16 @@ async function cmdConfig() {
   const choice = await p.select({
     message: "Default sport category (shown first in interactive mode):",
     options: [
-      { value: null, label: "(none — show all sports)", hint: "No preference set" },
-      ...CATEGORIES.map(({ name, emoji }) => ({
-        value: name,
-        label: `${emoji} ${name}`,
-        hint: prefs.defaultCategory === name ? "current default" : undefined,
-      })),
+      option<string | null>(null, "(none — show all sports)", "No preference set"),
+      ...CATEGORIES.map(({ name, emoji }) =>
+        option<string | null>(
+          name,
+          `${emoji} ${name}`,
+          prefs.defaultCategory === name ? "current default" : undefined,
+        ),
+      ),
     ],
+    maxItems: visibleItems(),
   });
 
   if (p.isCancel(choice)) {
@@ -380,25 +429,26 @@ async function pickSport(
   }
 
   const options: SelectOption<string>[] = [
-    {
-      value: "all",
-      label: `📋 All sports  (${allEvents.length} events, ${liveCount(allEvents)} live)`,
-    },
+    option("all", `📋 All sports  (${allEvents.length} events, ${liveCount(allEvents)} live)`),
     ...categoryOrder.map((catName) => {
       const events = byCategory.get(catName)!;
       const live = liveCount(events);
       const emoji = CATEGORIES.find((c) => c.name === catName)?.emoji ?? "🏅";
       const isDefault = catName === prefs.defaultCategory;
-      return {
-        value: catName,
-        label: `${emoji} ${catName}  (${events.length} events${live > 0 ? `, ${live} live` : ""})`,
-        hint: isDefault ? "★ your default" : undefined,
-      };
+      return option(
+        catName,
+        `${emoji} ${catName}  (${events.length} events${live > 0 ? `, ${live} live` : ""})`,
+        isDefault ? "★ your default" : undefined,
+      );
     }),
-    { value: "config", label: "⚙  Preferences", hint: "set a default sport" },
+    option("config", "⚙  Preferences", "set a default sport"),
   ];
 
-  const choice = await p.select({ message: "Filter by sport:", options });
+  const choice = await p.select({
+    message: "Filter by sport:",
+    options,
+    maxItems: visibleItems(),
+  });
   if (p.isCancel(choice)) return null;
   return choice as string;
 }
@@ -410,32 +460,29 @@ async function pickDay(events: LiveEvent[]): Promise<string | null> {
   const sortedDates = [...byDate.keys()].filter(Boolean).sort();
 
   const options: SelectOption<string>[] = [
-    {
-      value: "all",
-      label: `📅 All days  (${events.length} events, ${liveCount(events)} live)`,
-    },
+    option("all", `📅 All days  (${events.length} events, ${liveCount(events)} live)`),
   ];
 
   const undated = byDate.get("") ?? [];
   if (undated.length > 0) {
-    options.push({
-      value: "undated",
-      label: `📅 Today — live now  (${undated.length} events)`,
-    });
+    options.push(option("undated", `📅 No date / live now  (${undated.length} events)`));
   }
 
   for (const d of sortedDates) {
-    const dayEvents = byDate.get(d)!;
-    const live = liveCount(dayEvents);
     const isToday = d === todayStr;
+    const dayEvents = isToday ? filterByDay(events, d) : byDate.get(d)!;
+    const live = liveCount(dayEvents);
     const label = isToday ? `📅 Today  — ${d}` : `📅 ${dayLabel(d)}  — ${d}`;
-    options.push({
-      value: d,
-      label: `${label}  (${dayEvents.length} events${live > 0 ? `, ${live} live` : ""})`,
-    });
+    options.push(
+      option(d, `${label}  (${dayEvents.length} events${live > 0 ? `, ${live} live` : ""})`),
+    );
   }
 
-  const choice = await p.select({ message: "Filter by day:", options });
+  const choice = await p.select({
+    message: "Filter by day:",
+    options,
+    maxItems: visibleItems(),
+  });
   if (p.isCancel(choice)) return null;
   return choice as string;
 }
@@ -477,10 +524,8 @@ async function pickEvent(events: LiveEvent[]): Promise<string | null> {
   const sorted = sortEvents(events);
   const choice = await p.select({
     message: `Select an event  (${sorted.length} shown):`,
-    options: sorted.map((e) => ({
-      value: e.id,
-      label: formatEvent(e),
-    })),
+    options: sorted.map((e) => option(e.id, formatEvent(e))),
+    maxItems: visibleItems(),
   });
 
   if (p.isCancel(choice)) return null;
@@ -513,11 +558,10 @@ async function pickStream(eventId: string, aceAvailable: boolean): Promise<void>
 
   const streamChoice = await p.select({
     message: "Select a stream:",
-    options: resolved.map((s, i) => ({
-      value: i,
-      label: s.isExternal ? `🌐 ${s.name}` : `▶  ${s.name}`,
-      hint: s.description,
-    })),
+    options: resolved.map((s, i) =>
+      option(i, s.isExternal ? `🌐 ${s.name}` : `▶  ${s.name}`, s.description),
+    ),
+    maxItems: visibleItems(),
   });
 
   if (p.isCancel(streamChoice)) {
@@ -535,8 +579,7 @@ async function pickStream(eventId: string, aceAvailable: boolean): Promise<void>
       await openBrowser(chosen.url);
     } else {
       const hash = chosen.url.replace("acestream://", "");
-      const httpUrl = `http://127.0.0.1:6878/ace/getstream?content_id=${hash}`;
-      await openVlc(httpUrl);
+      await openVlc(aceStreamUrl(hash));
     }
   } else {
     await openVlc(chosen.url);
@@ -643,14 +686,7 @@ async function interactive(): Promise<void> {
     process.exit(0);
   }
 
-  let filtered: LiveEvent[];
-  if (dayChoice === "all") {
-    filtered = sportFiltered;
-  } else if (dayChoice === "undated") {
-    filtered = groupByDate(sportFiltered).get("") ?? [];
-  } else {
-    filtered = groupByDate(sportFiltered).get(dayChoice) ?? [];
-  }
+  let filtered = filterByDay(sportFiltered, dayChoice);
 
   // ── Step 3: Optional search ───────────────────────────────────────────────
 
@@ -692,9 +728,11 @@ function parseFlag(flag: string): string | undefined {
   return idx !== -1 ? args[idx + 1] : undefined;
 }
 
-// Handle --preset / --help / -h as flags on the default command
-function sourcesFromArgv(): string[] {
-  return activeSourceIds.length > 0 ? activeSourceIds : parseSourceIds(process.env.LIVE_TV_SOURCES);
+/** Non-interactive sources: --sources / LIVE_TV_SOURCES, else saved prefs, else all. */
+function nonInteractiveSources(): string[] {
+  if (activeSourceIds.length > 0) return activeSourceIds;
+  const saved = loadPrefs().enabledSources;
+  return saved && saved.length > 0 ? parseSourceIds(saved.join(",")) : parseSourceIds(undefined);
 }
 
 if (command === "--preset" && args[0]) {
@@ -703,14 +741,7 @@ if (command === "--preset" && args[0]) {
     console.error("Invalid preset code. Run `livetv help` for usage.");
     process.exit(1);
   }
-  const prefs = loadPrefs();
-  let sourceIds = sourcesFromArgv();
-  if (sourceIds.length === 0) {
-    const picked = await pickSources(prefs);
-    if (!picked) process.exit(0);
-    sourceIds = picked;
-  }
-  await runWithPreset(preset, sourceIds);
+  await runWithPreset(preset, nonInteractiveSources());
 } else if (command === "--help" || command === "-h") {
   cmdHelp();
 } else {
@@ -719,7 +750,7 @@ if (command === "--preset" && args[0]) {
       await cmdList({
         sport: parseFlag("--sport"),
         date: parseFlag("--date"),
-        sources: sourcesFromArgv(),
+        sources: activeSourceIds.length > 0 ? activeSourceIds : undefined,
       });
       break;
     case "watch":
@@ -742,9 +773,8 @@ if (command === "--preset" && args[0]) {
     case "help":
       cmdHelp();
       break;
-    default: {
-      activeSourceIds = sourcesFromArgv();
+    default:
+      // Source picker is shown unless --sources / LIVE_TV_SOURCES was given.
       await interactive();
-    }
   }
 }

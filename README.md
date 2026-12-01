@@ -71,7 +71,7 @@ If you publish your own copy with the same release file names, set `LIVETV_INSTA
 | `livetv` | [livetv.sx](https://livetv.sx) | AceStream, YouTube, Aliez/Voodc embeds |
 | `buffsports` | [buffsports.io](https://buffsports.io/watch-soccer) | Soccer schedule (SSR); player loads in browser |
 | `dlhd` | [dlhd.pk](https://dlhd.pk/) | DaddyLive schedule; per-channel stream pages |
-| `strumyk` | [strumyk.cfd](https://strumyk.cfd/) | Parser ready; live fetch often blocked by Cloudflare |
+| `strumyk` | [strumyk.cfd](https://strumyk.cfd/) | **Currently offline** — domain no longer resolves; parser only tested on a synthetic fixture. Set `STRUMYK_BASE_URL` if you know a working mirror |
 
 Pick sources at CLI startup, or set once:
 
@@ -169,7 +169,7 @@ Services:
 | `acestream` | 6878 | AceStream engine HTTP API |
 | `addon` | 7000 | Stremio add-on manifest |
 
-The `addon` container is pre-configured with `ACE_ENGINE_HOST=acestream` so streams resolve correctly inside the Docker network.
+The `addon` container talks to the engine as `ACE_ENGINE_HOST=acestream` (Docker network name), but puts `ACE_PUBLIC_URL` (default `http://127.0.0.1:6878`) into the stream URLs it hands to Stremio — the player has to reach the engine, and it cannot resolve `acestream`. For a TV or another device, see [Stremio on a TV](#stremio-on-a-tv-lg-webos-android-tv).
 
 Install the add-on in Stremio: `http://127.0.0.1:7000/manifest.json`
 
@@ -220,11 +220,11 @@ Keep this terminal running while you use Stremio.
 3. Paste `http://127.0.0.1:7000/manifest.json`
 4. Hit Enter → click **Install**
 
-You now have a **LiveTV.sx Sports** catalog in your Board.
+You now have a **live-tv Sports** catalog in your Board (100 events per page, filterable by sport or source).
 
 ### 3. Watch a match
 
-1. Open the **LiveTV.sx Sports** catalog — you'll see all upcoming events sorted by time
+1. Open the **live-tv Sports** catalog — you'll see all upcoming events sorted by time
 2. Live events show **🔴 LIVE** in the description
 3. Click an event → Stremio fetches stream options:
 
@@ -247,8 +247,42 @@ You now have a **LiveTV.sx Sports** catalog in your Board.
 | `DLHD_BASE_URL` | `https://dlhd.pk` | DaddyLive base URL |
 | `STRUMYK_BASE_URL` | `https://strumyk.cfd` | Strumyk base URL |
 | `PORT` | `7000` | Port for the add-on server |
-| `ACE_ENGINE_HOST` | `127.0.0.1` | AceStream engine host (use `acestream` with Docker Compose) |
+| `ACE_ENGINE_HOST` | `127.0.0.1` | AceStream engine host as seen by the add-on (use `acestream` with Docker Compose) |
 | `ACE_ENGINE_PORT` | `6878` | AceStream engine port |
+| `ACE_PUBLIC_URL` | `http://$ACE_ENGINE_HOST:$ACE_ENGINE_PORT` | Engine base URL put into stream links — must be reachable **from the player** (e.g. `http://192.168.1.20:6878` for a TV) |
+
+### Stremio on a TV (LG webOS, Android TV)
+
+The add-on runs on your computer (or a home server); the TV only runs Stremio. Three things must line up:
+
+1. **The TV must reach the add-on over HTTPS.** Stremio desktop accepts `http://127.0.0.1:7000`, but other clients expect an HTTPS add-on URL, and `127.0.0.1` on the TV is the TV itself. The quickest option is a tunnel:
+
+   ```bash
+   cloudflared tunnel --url http://localhost:7000
+   # → https://<random>.trycloudflare.com  — install  https://<random>.trycloudflare.com/manifest.json
+   ```
+
+   Install the add-on in Stremio on the computer while signed in to the same Stremio account as the TV — add-ons sync to the TV.
+
+2. **The TV must reach the AceStream engine.** Start the stack with your computer's LAN IP:
+
+   ```bash
+   ACE_PUBLIC_URL=http://192.168.1.20:6878 docker compose up -d
+   ```
+
+   Stream URLs then point at `http://192.168.1.20:6878/ace/getstream?…`, which the TV plays over the local network.
+
+3. **Only some streams can play on a TV.** The TV has no browser to open web embeds, so only these work:
+
+   | Stream | On TV |
+   |---|---|
+   | `AceStream Engine …` | ✅ with `ACE_PUBLIC_URL` set |
+   | `YouTube` | ✅ |
+   | `… (HLS)` (web embed resolved to a direct stream) | ✅ usually |
+   | `AceStream …` (`acestream://`) | ❌ |
+   | `🌐` web embeds (most BuffStreams / DLHD links) | ❌ needs a browser |
+
+> **Status:** the add-on serves manifest, paged catalog, meta and streams (checked with curl). Playback on a real LG webOS TV has not been verified yet.
 
 **Using a mirror domain:**
 

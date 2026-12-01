@@ -334,6 +334,16 @@ describe("categorizeEvent", () => {
     // Snooker/Darts
     ["Snooker", "Snooker/Darts"],
     ["Modus League", "Snooker/Darts"],
+    // Schedule-style sources (BuffStreams, DLHD)
+    ["Soccer", "Football"],
+    ["All Soccer Events ⚽", "Football"],
+    ["Futsal ⚽", "Football"],
+    ["Men's College Basketball 🏀", "Basketball"],
+    ["Ice Hockey 🏒", "Ice Hockey"],
+    ["Handball 🤾", "Handball"],
+    ["Cricket 🏏", "Cricket"],
+    ["American Football 🏈", "Other"],
+    ["TV Shows 📺", "Other"],
   ];
 
   for (const [sport, expected] of cases) {

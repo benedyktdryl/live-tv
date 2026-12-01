@@ -1,6 +1,6 @@
 services:
   # AceStream engine — exposes HTTP API on port 6878
-  # The addon resolves acestream:// hashes to http://acestream:6878/ace/getstream?...
+  # The addon resolves acestream:// hashes to $ACE_PUBLIC_URL/ace/getstream?...
   # jopsis/acestream: multi-arch (amd64+arm64), updated April 2026
   acestream:
     image: jopsis/acestream:latest
@@ -27,9 +27,12 @@ services:
     ports:
       - "7000:7000"
     environment:
-      # Point to the AceStream service name inside the Docker network
+      # Where the add-on itself reaches the engine (Docker network service name)
       ACE_ENGINE_HOST: acestream
       ACE_ENGINE_PORT: "6878"
+      # Engine URL put into streams sent to the player. Must be reachable from
+      # the device running Stremio: for a TV use http://<this-machine-LAN-IP>:6878
+      ACE_PUBLIC_URL: ${ACE_PUBLIC_URL:-http://127.0.0.1:6878}
       PORT: "7000"
     depends_on:
       acestream:

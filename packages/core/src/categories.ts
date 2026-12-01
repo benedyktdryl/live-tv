@@ -95,8 +95,28 @@ export const CATEGORIES: CategoryDef[] = [
   },
 ];
 
+/**
+ * Plain sport names and emoji used by schedule-style sources (BuffStreams,
+ * DLHD: "Soccer", "Men's College Basketball 🏀", "Futsal ⚽"). Checked before the
+ * league-name rules, which are tuned for livetv.sx strings.
+ */
+const GENERIC_SPORT_RULES: [RegExp, string][] = [
+  [/\bamerican football\b|🏈/i, "Other"],
+  [/\b(soccer|futsal|football)\b|⚽/i, "Football"],
+  [/\btennis\b|🎾/i, "Tennis"],
+  [/\bbasketball\b|🏀/i, "Basketball"],
+  [/\bhockey\b|🏒/i, "Ice Hockey"],
+  [/\bbaseball\b|⚾/i, "Baseball"],
+  [/\bcricket\b|🏏/i, "Cricket"],
+  [/\bhandball\b|🤾/i, "Handball"],
+  [/\b(snooker|darts)\b|🎱|🎯/i, "Snooker/Darts"],
+];
+
 /** Maps a sport string to a top-level category name, or "Other". */
 export function categorizeEvent(sport: string): string {
+  for (const [re, name] of GENERIC_SPORT_RULES) {
+    if (re.test(sport)) return name;
+  }
   for (const cat of CATEGORIES) {
     if (cat.test(sport)) return cat.name;
   }

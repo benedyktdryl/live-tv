@@ -9,6 +9,8 @@ import {
   normalizeEventId,
 } from "@live-tv/core";
 import type { ResolvedStream } from "@live-tv/core";
+import { filterCatalog, genreOptions, toMeta } from "./catalog.js";
+import type { CatalogExtra } from "./catalog.js";
 
 const require = createRequire(import.meta.url);
 const { addonBuilder, serveHTTP } = require("stremio-addon-sdk");
@@ -56,6 +58,7 @@ async function getCachedDetail(compositeId: string) {
 }
 
 const sourceNames = new Map(listConnectors().map((c) => [c.id, c.displayName]));
+const sourceName = (id: string) => sourceNames.get(id) ?? id;
 
 // ─── Addon manifest ──────────────────────────────────────────────────────────
 
@@ -64,7 +67,7 @@ const builder = new addonBuilder({
   version: "0.2.0",
   name: "live-tv Multi-Source Sports",
   description:
-    "Live sports from livetv.sx, BuffStreams, DaddyLive (DLHD), and Strumyk. AceStream where available; web embeds open in browser.",
+    "Live sports from livetv.sx, BuffStreams and DaddyLive (DLHD). AceStream and HLS play in Stremio; web embeds need a browser.",
   logo: "https://cdn.livetv861.me/img/icons/default.gif",
   background: "https://cdn.livetv861.me/img/desktop/ltvbg_1200.png",
   types: ["tv"],
@@ -75,11 +78,14 @@ const builder = new addonBuilder({
       name: "live-tv Sports",
       extra: [
         { name: "search", isRequired: false },
-        { name: "genre", isRequired: false },
+        { name: "genre", isRequired: false, options: genreOptions(SOURCE_IDS) },
+        { name: "skip", isRequired: false },
       ],
     },
   ],
-  resources: ["catalog", "stream"],
+  // "meta" is required: Stremio opens the detail page of custom-id items via the
+  // add-on's meta handler before it asks for streams.
+  resources: ["catalog", "meta", "stream"],
   idPrefixes: ID_PREFIXES,
   behaviorHints: {
     configurable: false,
@@ -88,50 +94,21 @@ const builder = new addonBuilder({
 
 // ─── Catalog handler ─────────────────────────────────────────────────────────
 
-builder.defineCatalogHandler(
-  async (args: { type: string; id: string; extra?: { search?: string; genre?: string } }) => {
-    const events = await getCachedEvents();
+builder.defineCatalogHandler(async (args: { type: string; id: string; extra?: CatalogExtra }) => {
+  const events = await getCachedEvents();
+  const page = filterCatalog(events, args.extra, SOURCE_IDS);
+  return { metas: page.map((e) => toMeta(e, sourceName(e.source))) };
+});
 
-    let filtered = events;
+// ─── Meta handler ────────────────────────────────────────────────────────────
 
-    if (args.extra?.genre) {
-      const g = args.extra.genre.toLowerCase();
-      if (SOURCE_IDS.includes(g)) {
-        filtered = filtered.filter((e) => e.source === g);
-      } else {
-        filtered = filtered.filter((e) => e.sport.toLowerCase().includes(g));
-      }
-    }
-
-    if (args.extra?.search) {
-      const q = args.extra.search.toLowerCase();
-      filtered = filtered.filter(
-        (e) =>
-          e.name.toLowerCase().includes(q) ||
-          e.sport.toLowerCase().includes(q) ||
-          e.source.toLowerCase().includes(q),
-      );
-    }
-
-    const metas = filtered.map((event) => ({
-      id: event.id,
-      type: "tv",
-      name: event.name,
-      poster: event.posterUrl ?? undefined,
-      genres: [event.sport, sourceNames.get(event.source) ?? event.source].filter(Boolean),
-      description: [
-        `[${sourceNames.get(event.source) ?? event.source}]`,
-        event.isLive ? "🔴 LIVE" : event.date ? `📅 ${event.date}` : "⏳ Upcoming",
-        event.time ? `⏰ ${event.time}` : null,
-        event.score ? `🏆 ${event.score}` : null,
-      ]
-        .filter(Boolean)
-        .join("  "),
-    }));
-
-    return { metas };
-  },
-);
+builder.defineMetaHandler(async (args: { type: string; id: string }) => {
+  const compositeId = normalizeEventId(args.id);
+  const cached = (await getCachedEvents()).find((e) => e.id === compositeId);
+  const event = cached ?? (await getCachedDetail(compositeId));
+  if (!event) return { meta: null };
+  return { meta: toMeta(event, sourceName(event.source)) };
+});
 
 // ─── Stream handler ──────────────────────────────────────────────────────────
 

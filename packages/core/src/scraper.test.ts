@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { absoluteUrl, livetvConnector, parseStreamLinksFromHtml } from "./connectors/livetv.js";
-import { resolveStreams, resolveStreamsAsync } from "./resolver.js";
+import { aceEngineBase, aceStreamUrl, resolveStreams, resolveStreamsAsync } from "./resolver.js";
 import { resolveEmbedStream } from "./embed-resolver.js";
 import type { StreamLink } from "./types.js";
 
@@ -120,6 +120,32 @@ describe("resolver", () => {
     expect(resolved.length).toBeGreaterThanOrEqual(2);
     expect(resolved.some((s) => s.url.startsWith("acestream://"))).toBe(true);
     expect(resolved.some((s) => s.url.includes("6878"))).toBe(true);
+  });
+
+  test("engine stream URL uses ACE_PUBLIC_URL, health check keeps ACE_ENGINE_HOST", () => {
+    const saved = { host: process.env.ACE_ENGINE_HOST, pub: process.env.ACE_PUBLIC_URL };
+    try {
+      process.env.ACE_ENGINE_HOST = "acestream";
+      process.env.ACE_PUBLIC_URL = "http://192.168.1.20:6878/";
+      expect(aceEngineBase()).toBe("http://acestream:6878");
+      expect(aceStreamUrl("abc")).toBe("http://192.168.1.20:6878/ace/getstream?content_id=abc");
+      const resolved = resolveStreams([
+        { type: "acestream", url: "acestream://abc", bitrate: null, provider: "AceStream" },
+      ]);
+      expect(resolved.some((s) => s.url.startsWith("http://192.168.1.20:6878/"))).toBe(true);
+      expect(resolved.some((s) => s.url.includes("acestream:6878"))).toBe(false);
+
+      delete process.env.ACE_PUBLIC_URL;
+      expect(aceStreamUrl("abc")).toBe("http://acestream:6878/ace/getstream?content_id=abc");
+    } finally {
+      for (const [key, value] of [
+        ["ACE_ENGINE_HOST", saved.host],
+        ["ACE_PUBLIC_URL", saved.pub],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 
   test("acestream links are sorted before webplayer links", () => {

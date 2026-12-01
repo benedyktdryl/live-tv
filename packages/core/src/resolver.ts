@@ -1,9 +1,30 @@
 import type { StreamLink } from "./types.js";
 import { resolveEmbedStream } from "./embed-resolver.js";
 
-const ACE_ENGINE_HOST = process.env.ACE_ENGINE_HOST ?? "127.0.0.1";
-const ACE_ENGINE_PORT = process.env.ACE_ENGINE_PORT ?? "6878";
-const ACE_BASE = `http://${ACE_ENGINE_HOST}:${ACE_ENGINE_PORT}`;
+/**
+ * Where this process reaches the AceStream engine (health checks).
+ * In docker-compose this is the service name, e.g. `acestream`.
+ */
+export function aceEngineBase(): string {
+  const host = process.env.ACE_ENGINE_HOST ?? "127.0.0.1";
+  const port = process.env.ACE_ENGINE_PORT ?? "6878";
+  return `http://${host}:${port}`;
+}
+
+/**
+ * Engine base URL put into stream URLs handed to players (VLC, Stremio, a TV).
+ * Must be reachable from the *player*, not from this process: for a TV on the
+ * LAN set ACE_PUBLIC_URL=http://<this-machine-LAN-IP>:6878. Defaults to the
+ * internal engine address, which is right when player and engine share a host.
+ */
+export function acePublicBase(): string {
+  const explicit = process.env.ACE_PUBLIC_URL?.trim();
+  return explicit ? explicit.replace(/\/+$/, "") : aceEngineBase();
+}
+
+export function aceStreamUrl(hash: string): string {
+  return `${acePublicBase()}/ace/getstream?content_id=${hash}`;
+}
 
 export interface ResolvedStream {
   /** Display name shown in Stremio stream picker */
@@ -25,7 +46,7 @@ export interface ResolvedStream {
  */
 export async function isAceEngineAvailable(): Promise<boolean> {
   try {
-    const res = await fetch(`${ACE_BASE}/webui/api/service?method=get_version`, {
+    const res = await fetch(`${aceEngineBase()}/webui/api/service?method=get_version`, {
       signal: AbortSignal.timeout(2000),
     });
     return res.ok;
@@ -57,8 +78,8 @@ export function resolveStream(link: StreamLink): ResolvedStream[] {
       },
       {
         name: `AceStream Engine${bitrate}`,
-        url: `${ACE_BASE}/ace/getstream?content_id=${hash}`,
-        description: `Engine at ${ACE_ENGINE_HOST}:${ACE_ENGINE_PORT}`,
+        url: aceStreamUrl(hash),
+        description: `Engine at ${acePublicBase().replace(/^https?:\/\//, "")}`,
         isExternal: false,
       },
     ];
@@ -111,7 +132,7 @@ export function bestVlcUrl(links: StreamLink[]): string | null {
   const ace = links.find((l) => l.type === "acestream");
   if (ace) {
     const hash = ace.url.replace("acestream://", "");
-    return `${ACE_BASE}/ace/getstream?content_id=${hash}`;
+    return aceStreamUrl(hash);
   }
   const yt = links.find((l) => l.type === "youtube");
   return yt?.url ?? null;
