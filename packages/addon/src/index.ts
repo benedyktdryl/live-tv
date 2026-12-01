@@ -72,7 +72,7 @@ function sourceLabel(event: { source: string; alsoOn?: string[] }): string {
 
 const builder = new addonBuilder({
   id: "community.live-tv-multi",
-  version: "0.2.0",
+  version: "0.3.0",
   name: "live-tv Multi-Source Sports",
   description:
     "Live sports from livetv.sx, BuffStreams and DaddyLive (DLHD). AceStream and HLS play in Stremio; web embeds need a browser.",
