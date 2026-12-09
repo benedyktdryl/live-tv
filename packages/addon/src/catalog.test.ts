@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { LiveEvent } from "@live-tv/core";
-import { CATALOG_PAGE_SIZE, filterCatalog, genreOptions, toMeta } from "./catalog.js";
+import {
+  CATALOG_PAGE_SIZE,
+  FAVORITES_GENRE,
+  filterCatalog,
+  genreOptions,
+  toMeta,
+} from "./catalog.js";
 
 function event(overrides: Partial<LiveEvent>): LiveEvent {
   return {
@@ -53,9 +59,10 @@ describe("filterCatalog", () => {
 });
 
 describe("genreOptions", () => {
-  test("lists categories then sources", () => {
+  test("lists favourites, categories, then sources", () => {
     const opts = genreOptions(SOURCES);
-    expect(opts[0]).toBe("Football");
+    expect(opts[0]).toBe(FAVORITES_GENRE);
+    expect(opts[1]).toBe("Football");
     expect(opts).toContain("Other");
     expect(opts.slice(-3)).toEqual(SOURCES);
   });
@@ -70,5 +77,27 @@ describe("toMeta", () => {
     expect(meta.description).toContain("🔴 LIVE");
     expect(meta.description).toContain("1:0");
     expect(meta.poster).toBeUndefined();
+  });
+});
+
+describe("favourites in the catalog", () => {
+  const favs = { teams: ["Legia"], leagues: [] };
+  const events = [
+    event({ id: "livetv:1", name: "Arsenal – Chelsea" }),
+    event({ id: "livetv:2", name: "Legia Warszawa – Lech Poznań" }),
+  ];
+
+  test("favourites are pinned first and the genre filters to them", () => {
+    expect(filterCatalog(events, undefined, SOURCES, favs).map((e) => e.id)).toEqual([
+      "livetv:2",
+      "livetv:1",
+    ]);
+    expect(
+      filterCatalog(events, { genre: FAVORITES_GENRE }, SOURCES, favs).map((e) => e.id),
+    ).toEqual(["livetv:2"]);
+  });
+
+  test("toMeta stars favourite names", () => {
+    expect(toMeta(events[1], "LiveTV.sx", true).name).toBe("★ Legia Warszawa – Lech Poznań");
   });
 });

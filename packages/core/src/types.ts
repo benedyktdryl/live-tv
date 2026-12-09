@@ -28,6 +28,10 @@ export interface StreamLink {
   url: string;
   bitrate: string | null;
   provider: string;
+  /** ISO 639-1 code of the commentary language, when the source tells us. */
+  language?: string | null;
+  /** User rating 0–100 from the source (livetv.sx link votes). */
+  rating?: number | null;
 }
 
 export interface EventDetail extends LiveEvent {

@@ -10,8 +10,7 @@
  * before the broad Football catch-all so they win first.
  */
 
-import os from "os";
-import path from "path";
+import { readJsonFile, statePath, writeJsonFile } from "./config.js";
 import type { LiveEvent } from "./types.js";
 
 // ─── Category definitions ─────────────────────────────────────────────────────
@@ -177,21 +176,10 @@ export interface Prefs {
 
 const DEFAULT_PREFS: Prefs = { defaultCategory: null, enabledSources: null };
 
-function prefsPath(): string {
-  return path.join(os.homedir(), ".config", "live-tv", "prefs.json");
-}
-
 export function loadPrefs(): Prefs {
-  try {
-    const raw = require("fs").readFileSync(prefsPath(), "utf8");
-    return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
-  } catch {
-    return { ...DEFAULT_PREFS };
-  }
+  return { ...DEFAULT_PREFS, ...readJsonFile<Partial<Prefs>>(statePath("prefs.json")) };
 }
 
 export function savePrefs(prefs: Prefs): void {
-  const p = prefsPath();
-  require("fs").mkdirSync(path.dirname(p), { recursive: true });
-  require("fs").writeFileSync(p, JSON.stringify(prefs, null, 2));
+  writeJsonFile(statePath("prefs.json", true), prefs);
 }

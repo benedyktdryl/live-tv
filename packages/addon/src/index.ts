@@ -2,14 +2,18 @@ import { createRequire } from "module";
 import {
   fetchEvents,
   fetchEventDetail,
-  resolveStreamsAsync,
+  prepareStreams,
+  streamTags,
+  loadConfig,
+  effectiveLanguages,
+  isFavorite,
   parseSourceIds,
   defaultSourceIds,
   listConnectors,
   normalizeEventId,
   VERSION,
 } from "@live-tv/core";
-import type { ResolvedStream } from "@live-tv/core";
+import type { LiveTvConfig, ResolvedStream } from "@live-tv/core";
 import { filterCatalog, genreOptions, toMeta } from "./catalog.js";
 import type { CatalogExtra } from "./catalog.js";
 
@@ -25,6 +29,13 @@ const SOURCE_IDS =
 
 const ID_PREFIXES = SOURCE_IDS.map((id) => `${id}:`);
 
+// ─── Settings ─────────────────────────────────────────────────────────────────
+// Same config.json as the CLI (mount it and set LIVETV_CONFIG_DIR in a container;
+// LIVETV_LANGUAGES / LIVETV_HLS_PROBE / LIVETV_HIDE_DEAD_STREAMS override it).
+// Re-read with every catalog refresh so edits apply without a restart.
+
+let config: LiveTvConfig = loadConfig();
+
 // ─── TTL cache ────────────────────────────────────────────────────────────────
 
 const EVENTS_TTL_MS = 5 * 60 * 1000;
@@ -34,6 +45,7 @@ let eventsCachedAt = 0;
 
 async function getCachedEvents() {
   if (Date.now() - eventsCachedAt < EVENTS_TTL_MS) return eventsCache;
+  config = loadConfig();
   try {
     eventsCache = await fetchEvents(SOURCE_IDS);
     eventsCachedAt = Date.now();
@@ -107,8 +119,10 @@ const builder = new addonBuilder({
 
 builder.defineCatalogHandler(async (args: { type: string; id: string; extra?: CatalogExtra }) => {
   const events = await getCachedEvents();
-  const page = filterCatalog(events, args.extra, SOURCE_IDS);
-  return { metas: page.map((e) => toMeta(e, sourceLabel(e))) };
+  const page = filterCatalog(events, args.extra, SOURCE_IDS, config.favorites);
+  return {
+    metas: page.map((e) => toMeta(e, sourceLabel(e), isFavorite(e, config.favorites))),
+  };
 });
 
 // ─── Meta handler ────────────────────────────────────────────────────────────
@@ -118,7 +132,7 @@ builder.defineMetaHandler(async (args: { type: string; id: string }) => {
   const cached = (await getCachedEvents()).find((e) => e.id === compositeId);
   const event = cached ?? (await getCachedDetail(compositeId));
   if (!event) return { meta: null };
-  return { meta: toMeta(event, sourceLabel(event)) };
+  return { meta: toMeta(event, sourceLabel(event), isFavorite(event, config.favorites)) };
 });
 
 // ─── Stream handler ──────────────────────────────────────────────────────────
@@ -130,7 +144,11 @@ builder.defineStreamHandler(async (args: { type: string; id: string }) => {
   const detail = await getCachedDetail(compositeId);
   if (!detail) return { streams: [] };
 
-  const resolved = await resolveStreamsAsync(detail.streams);
+  const { streams: resolved, hiddenDead } = await prepareStreams(detail.streams, {
+    languages: effectiveLanguages(config),
+    probe: config.experimental.hlsProbe,
+    hideDead: config.streams.hideDead,
+  });
 
   if (resolved.length === 0) {
     console.log(`[streams] no streams found for event ${compositeId}`);
@@ -147,24 +165,30 @@ builder.defineStreamHandler(async (args: { type: string; id: string }) => {
   }
 
   const streams = resolved.map((s: ResolvedStream) => {
+    // Stremio shows `name` as the left badge and `description` as the detail lines.
+    const tags = streamTags(s);
+    const description = tags ? `${tags}\n${s.description}` : s.description;
     if (s.isExternal) {
       return {
         name: s.name,
-        description: s.description,
+        description,
         externalUrl: s.url,
       };
     }
     return {
       name: s.name,
       url: s.url,
-      description: s.description,
+      description,
       behaviorHints: {
         notWebReady: s.url.startsWith("acestream://"),
       },
     };
   });
 
-  console.log(`[streams] returning ${streams.length} streams for ${compositeId}`);
+  console.log(
+    `[streams] returning ${streams.length} streams for ${compositeId}` +
+      (hiddenDead ? ` (${hiddenDead} offline hidden)` : ""),
+  );
   return { streams };
 });
 

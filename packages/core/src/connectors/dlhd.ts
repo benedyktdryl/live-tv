@@ -1,6 +1,7 @@
 import { parse } from "node-html-parser";
 import { fetchHtml } from "../http.js";
 import { toCompositeId } from "../ids.js";
+import { languageFromChannel } from "../language.js";
 import { localToday, parseLooseDate, wallClockToUtc } from "../time.js";
 import type { EventDetail, LiveEvent, StreamLink } from "../types.js";
 import type { SourceConnector } from "./types.js";
@@ -128,6 +129,7 @@ function channelsToStreams(channels: DlhdRawEvent["channels"]): StreamLink[] {
       url: streamPage.startsWith("http") ? streamPage : `${BASE_URL}${streamPage}`,
       bitrate: null,
       provider: ch.name,
+      language: languageFromChannel(ch.name),
     };
   });
 }

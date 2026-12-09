@@ -252,6 +252,13 @@ You now have a **live-tv Sports** catalog in your Board (100 events per page, fi
 | `ACE_ENGINE_HOST` | `127.0.0.1` | AceStream engine host as seen by the add-on (use `acestream` with Docker Compose) |
 | `ACE_ENGINE_PORT` | `6878` | AceStream engine port |
 | `ACE_PUBLIC_URL` | `http://$ACE_ENGINE_HOST:$ACE_ENGINE_PORT` | Engine base URL put into stream links — must be reachable **from the player** (e.g. `http://192.168.1.20:6878` for a TV) |
+| `LIVETV_CONFIG_DIR` | per-OS settings dir | Where `config.json` is read from (mount it into the container to share favourites with the CLI) |
+| `LIVETV_LANGUAGES` | from `config.json` | Preferred stream languages, e.g. `pl,en` — streams in them are listed first |
+| `LIVETV_HLS_PROBE` | `1` | `0` turns off the experimental HLS quality / liveness check |
+| `LIVETV_HIDE_DEAD_STREAMS` | `1` | `0` keeps streams that failed the check |
+
+The add-on uses the same `config.json` as the CLI: favourites are starred and listed first (plus a
+**★ Favourites** genre filter), and each stream's description shows language, quality and rating.
 
 ### Stremio on a TV (LG webOS, Android TV)
 
@@ -327,10 +334,10 @@ livetv
 
 What it does:
 
-1. **Source picker** — choose livetv, BuffStreams, DLHD (saved in `~/.config/live-tv/prefs.json`)
+1. **Source picker** — choose livetv, BuffStreams, DLHD (saved in `prefs.json` in the [settings directory](#settings-favourites-and-notifications))
 2. Checks if AceStream engine is available and warns you if not
 3. Fetches events from selected sources with a spinner
-4. Sport → day → optional search → event list — **live events first**, then by time:
+4. Sport → day → optional search → event list — **★ favourites first**, then live events, then by time:
 
 ```
 ◆  Select an event to watch:
@@ -346,18 +353,19 @@ What it does:
 Use **↑ ↓** to navigate, **Enter** to select. After picking an event:
 
 ```
-◆  Select a stream:
-│  ● ▶  AceStream 8000kbps          AceStream app / URI handler
-│  ○ ▶  AceStream Engine 8000kbps   Engine at 127.0.0.1:6878
-│  ○ ▶  AceStream 5000kbps          AceStream app / URI handler
-│  ○ ▶  AceStream Engine 5000kbps   Engine at 127.0.0.1:6878
-│  ○ ▶  YouTube                     YouTube broadcast
-│  ○ 🌐 Aliez                       Web embed — opens in browser
-│  ○ 🌐 Voodc                       Web embed — opens in browser
+◆  Select a stream  (languages: pl, en):
+│  ● ▶  AceStream · 8000kbps  PL · 👍 95%           AceStream app / URI handler
+│  ○ ▶  AceStream Engine · 8000kbps  PL · 👍 95%    Engine at 127.0.0.1:6878
+│  ○ ✅ Aliez (HLS)  PL · 720p · 2.5 Mb/s · 👍 90%
+│  ○ ▶  AceStream · 5000kbps  EN · 👍 95%
+│  ○ ▶  YouTube  EN · 👍 95%
+│  ○ 🌐 Voodc  RU · 👍 80%                          Web embed — opens in browser
 ```
 
-- `▶` streams open in VLC
+- `▶` streams open in VLC; `✅` are HLS streams that just answered the liveness check
 - `🌐` streams open in your system browser (no extra software needed)
+- Order: your preferred languages first, then AceStream → YouTube → HLS → browser embeds,
+  then resolution/bitrate and the source's user rating. Offline HLS streams are hidden.
 
 > **Tip:** The list supports keyboard search — just start typing a team or league name and the list filters as you type. For example type `real madrid` to jump straight to that event.
 
@@ -471,7 +479,7 @@ livetv streams 371315132 | jq -r '.[0].url'
 livetv watch 378053369
 ```
 
-Picks the highest-bitrate AceStream Engine URL and opens VLC. No prompts.
+Picks the top directly playable stream (same order as the interactive list: preferred language, AceStream, then quality) and opens VLC. No prompts.
 
 ```
 ▶  Opened VLC: http://127.0.0.1:6878/ace/getstream?content_id=a1b2c3...
@@ -484,6 +492,53 @@ https://livetv.sx/enx/eventinfo/378053369_metalurh_zp_victoria/
                                  ^^^^^^^^^
                                  this is the ID
 ```
+
+### Settings, favourites and notifications
+
+Settings live in `config.json` in the standard per-OS directory:
+
+| OS | Directory |
+|---|---|
+| macOS | `~/Library/Application Support/live-tv` |
+| Linux | `$XDG_CONFIG_HOME/live-tv` (default `~/.config/live-tv`) |
+| Windows | `%APPDATA%\live-tv` |
+
+`LIVETV_CONFIG_DIR` overrides it; `livetv config path` prints the one in use. Saved sources and the
+default sport from v0.3 (`~/.config/live-tv/prefs.json`) are still read until you change them.
+
+```bash
+livetv config                         # interactive menu for everything below
+livetv config show                    # print current settings
+livetv fav add team Legia             # ★ pinned to the top of event lists (CLI and Stremio)
+livetv fav add league "England. Premier League"
+livetv fav rm team Legia
+livetv fav list
+livetv notify                         # desktop alert N minutes before a favourite starts
+livetv notify --once                  # single check, e.g. from cron / launchd every 5 min
+```
+
+```json
+{
+  "languages": ["pl", "en"],
+  "favorites": { "teams": ["Legia", "Real Madrid"], "leagues": ["England. Premier League"] },
+  "notify": { "minutesBefore": 15 },
+  "streams": { "hideDead": true },
+  "experimental": { "hlsProbe": true }
+}
+```
+
+- **languages** — preferred commentary languages, most wanted first (codes or names). Empty means
+  your system language, then English. Language comes from the flag on livetv.sx links and from the
+  country/broadcaster in DLHD channel names ("TVP Sport Poland", "beIN SPORTS en Español").
+- **favorites.teams** — every word of the favourite must appear in a team name ("Legia" matches
+  "Legia Warszawa"); youth/women's squads only match when the favourite says so ("Poland U21").
+- **favorites.leagues** — plain text match on the competition and event name, so
+  "Premier League" also matches Egypt's and Croatia's; use "England. Premier League" to be specific.
+- **notify.minutesBefore** — `livetv notify` uses macOS Notification Center, `notify-send` on Linux,
+  and a tray balloon on Windows. Already announced matches are remembered in `notified.json`.
+- **experimental.hlsProbe** — fetches each HLS playlist before listing it to read resolution/bitrate
+  and check it answers. Adds a second or two; turn it off here, with `LIVETV_HLS_PROBE=0`, or once
+  with `--no-probe`. **streams.hideDead** hides the streams that failed (all are kept if every one failed).
 
 ### Scripting examples
 
@@ -557,10 +612,16 @@ live-tv/
 ├── packages/
 │   ├── core/               # Shared logic, no server/UI code here
 │   │   └── src/
-│   │       ├── scraper.ts          # Fetch + parse livetv.sx HTML
-│   │       ├── resolver.ts         # Raw links → Stremio/VLC/browser stream objects
-│   │       ├── embed-resolver.ts   # HLS extraction from Aliez/Voodc embed pages
-│   │       ├── types.ts            # LiveEvent, StreamLink, ResolvedStream
+│   │       ├── connectors/         # One adapter per source + registry.ts
+│   │       ├── aggregator.ts       # Fetch all sources, localize times, merge duplicates
+│   │       ├── resolver.ts         # Raw links → stream objects; ranking (language, quality)
+│   │       ├── embed-resolver.ts   # HLS extraction from Aliez/Voodc/tvope embed pages
+│   │       ├── stream-probe.ts     # HLS playlist check: resolution, bitrate, liveness
+│   │       ├── language.ts         # Stream language from link flags / channel names
+│   │       ├── config.ts           # config.json in the per-OS settings directory
+│   │       ├── favorites.ts        # Favourite teams/leagues matching
+│   │       ├── notify.ts           # Desktop notifications
+│   │       ├── types.ts            # LiveEvent, StreamLink
 │   │       ├── scraper.test.ts     # Unit + integration tests
 │   │       ├── snapshot.test.ts    # Snapshot tests against HTML fixtures (no network)
 │   │       └── __fixtures__/       # Saved HTML pages used by snapshot tests

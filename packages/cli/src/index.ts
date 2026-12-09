@@ -3,8 +3,8 @@ import * as p from "@clack/prompts";
 import {
   fetchEvents,
   fetchEventDetail,
-  resolveStreamsAsync,
-  bestVlcUrl,
+  prepareStreams,
+  streamTags,
   bestBrowserUrl,
   isAceEngineAvailable,
   categorizeEvent,
@@ -27,8 +27,22 @@ import {
   selfUpdate,
   isDevRuntime,
   releaseRepo,
+  loadConfig,
+  saveConfig,
+  configPath,
+  effectiveLanguages,
+  parseLanguageList,
+  pinFavorites,
+  isFavorite,
+  matchFavorite,
+  upcomingFavorites,
+  addFavorite,
+  removeFavorite,
+  sendNotification,
+  loadNotified,
+  saveNotified,
 } from "@live-tv/core";
-import type { LiveEvent } from "@live-tv/core";
+import type { LiveEvent, LiveTvConfig, PreparedStreams } from "@live-tv/core";
 // @clack/prompts exports Option<V> but not under that name publicly, so define locally
 type SelectOption<V> = { value: V; label: string; hint?: string };
 
@@ -132,7 +146,11 @@ ${c.bold("USAGE")}
   ${c.cyan("livetv watch")} ${c.yellow("<source:id>")}                Open best stream in VLC
   ${c.cyan("livetv streams")} ${c.yellow("<source:id>")}              Print resolved stream URLs as JSON
   ${c.dim("Legacy bare ids")}  ${c.yellow("371315132")} → treated as ${c.yellow("livetv:371315132")}
-  ${c.cyan("livetv config")}                            Set default sport (saved to prefs)
+  ${c.cyan("livetv config")}                            Settings: languages, favourites, stream checks
+  ${c.cyan("livetv config show")}                       Print settings ${c.dim("(config path: livetv config path)")}
+  ${c.cyan("livetv fav add")} ${c.yellow("team|league <name>")}       Add a favourite (pinned to the top with ★)
+  ${c.cyan("livetv fav rm")} ${c.yellow("team|league <name>")}        Remove a favourite  ${c.dim("· livetv fav list")}
+  ${c.cyan("livetv notify")} ${c.dim("[--once] [--interval 5]")}     Desktop alert before favourite matches start
   ${c.cyan("livetv update")}                            Download and install the latest release
   ${c.cyan("livetv update --check")}                    Only check whether a newer release exists
   ${c.cyan("livetv --version")}                         Print version
@@ -155,6 +173,7 @@ ${c.bold("INTERACTIVE MODE")}  ${c.dim("(no arguments)")}
   ${c.dim("Step 2")}  Day filter    — choose Today / Tomorrow / … or All days
   ${c.dim("Step 3")}  Search        — optional name filter (shown when >100 events match)
   ${c.dim("Step 4")}  Event list    — live events shown first, then sorted by time
+  ${c.dim("Step 4")}  ${c.dim("★ favourite teams/leagues are pinned to the top")}
   ${c.dim("Step 5")}  Stream picker — AceStream → VLC, YouTube → VLC, web embed → browser
   ${c.dim("tip:")} After filtering, a ${c.yellow("--preset")} code is printed — paste it next time to skip filters.
   ${c.dim("tip:")} Run ${c.cyan("livetv config")} to set a default sport that is pre-selected.
@@ -166,10 +185,12 @@ ${c.bold("PRESETS")}
   The preset contains: sport · day · search query (all optional).
   Dates are stored as ISO strings (${c.yellow("YYYY-MM-DD")}); use ${c.yellow('"all"')} for any day.
 
-${c.bold("STREAM PRIORITY")}
-  1. ${c.green("AceStream")}   Best quality. Needs engine: ${c.cyan("docker compose up -d")}
-  2. ${c.green("YouTube")}     Direct HLS in VLC
-  3. ${c.green("Web embed")}   HLS extracted where possible, otherwise opens in browser
+${c.bold("STREAM ORDER")}
+  1. ${c.green("Language")}    Your preferred languages first ${c.dim("(livetv config; default: system + English)")}
+  2. ${c.green("Playable")}    AceStream → YouTube → HLS, browser-only embeds last
+  3. ${c.green("Quality")}     Resolution / bitrate, then the source's user rating
+  ${c.dim("HLS playlists are checked for resolution and liveness (experimental, on by default);")}
+  ${c.dim("offline ones are hidden. Skip once with")} ${c.yellow("--no-probe")}${c.dim(", or turn off in livetv config.")}
 
 ${c.bold("ACESTREAM SETUP")}
   ${c.dim("Via Docker (recommended):")}
@@ -190,6 +211,10 @@ ${listConnectors()
   ${c.yellow("ACE_ENGINE_HOST")}    AceStream engine host     ${c.dim("(default: 127.0.0.1)")}
   ${c.yellow("ACE_ENGINE_PORT")}    AceStream engine port     ${c.dim("(default: 6878)")}
   ${c.yellow("LIVETV_NO_UPDATE_CHECK")}  Set to 1 to skip the daily new-version check
+  ${c.yellow("LIVETV_CONFIG_DIR")}   Settings directory ${c.dim(`(now: ${configPath().replace(/[\\/]config\.json$/, "")})`)}
+  ${c.yellow("LIVETV_LANGUAGES")}    Override preferred languages, e.g. ${c.dim("pl,en")}
+  ${c.yellow("LIVETV_HLS_PROBE")}    0 turns off the HLS quality/liveness check
+  ${c.yellow("LIVETV_HIDE_DEAD_STREAMS")}  0 shows streams that failed the check
 `);
 }
 
@@ -231,8 +256,9 @@ function option<V>(value: V, label: string, hint?: string): SelectOption<V> {
   };
 }
 
-function formatEvent(event: LiveEvent): string {
+function formatEvent(event: LiveEvent, favorite = false): string {
   const parts: string[] = [];
+  if (favorite) parts.push("★");
   const src = SOURCE_LABELS.get(event.source) ?? event.source;
   const extra = event.alsoOn?.length ? ` +${event.alsoOn.length}` : "";
   parts.push(`[${src}${extra}]`);
@@ -333,6 +359,22 @@ async function openBrowser(url: string): Promise<void> {
   console.log(`\n🌐  Open this URL in your browser:\n  ${url}\n`);
 }
 
+// ─── Config-driven stream preparation ─────────────────────────────────────────
+
+const config: LiveTvConfig = loadConfig();
+
+function streamOptions() {
+  return {
+    languages: effectiveLanguages(config),
+    probe: config.experimental.hlsProbe && !process.argv.includes("--no-probe"),
+    hideDead: config.streams.hideDead,
+  };
+}
+
+function getStreams(links: Parameters<typeof prepareStreams>[0]): Promise<PreparedStreams> {
+  return prepareStreams(links, streamOptions());
+}
+
 // ─── Non-interactive commands ─────────────────────────────────────────────────
 
 async function cmdList(flags: { sport?: string; date?: string; sources?: string[] } = {}) {
@@ -367,9 +409,13 @@ async function cmdWatch(eventId: string) {
     console.error(`Event ${eventId} not found`);
     process.exit(1);
   }
-  const vlcUrl = bestVlcUrl(detail.streams);
-  if (vlcUrl) {
-    await openVlc(vlcUrl);
+  // Best ranked directly playable stream (preferred language, alive, best quality).
+  const { streams } = await getStreams(detail.streams);
+  const direct = streams.find((s) => !s.isExternal && !s.url.startsWith("acestream://"));
+  if (direct) {
+    const tags = streamTags(direct);
+    console.log(`${direct.name}${tags ? `  ${tags}` : ""}`);
+    await openVlc(direct.url);
     return;
   }
   const browserUrl = bestBrowserUrl(detail.streams);
@@ -388,8 +434,8 @@ async function cmdStreams(eventId: string) {
     console.error(`Event ${eventId} not found`);
     process.exit(1);
   }
-  const resolved = await resolveStreamsAsync(detail.streams);
-  console.log(JSON.stringify(resolved, null, 2));
+  const { streams } = await getStreams(detail.streams);
+  console.log(JSON.stringify(streams, null, 2));
 }
 
 async function cmdVersion() {
@@ -437,11 +483,8 @@ async function cmdUpdate(checkOnly: boolean) {
   }
 }
 
-async function cmdConfig() {
+async function pickDefaultSport(): Promise<void> {
   const prefs = loadPrefs();
-
-  p.intro("live-tv — Preferences");
-
   const choice = await p.select({
     message: "Default sport category (shown first in interactive mode):",
     options: [
@@ -456,14 +499,209 @@ async function cmdConfig() {
     ],
     maxItems: visibleItems(),
   });
+  if (p.isCancel(choice)) return;
+  savePrefs({ ...prefs, defaultCategory: choice as string | null });
+  p.log.success(`Default sport: ${choice ?? "none"}`);
+}
 
-  if (p.isCancel(choice)) {
-    p.cancel("Cancelled.");
-    process.exit(0);
+/** Edit a comma-separated list in a text prompt. Returns null on cancel. */
+async function editList(message: string, current: string[], placeholder: string) {
+  const input = await p.text({
+    message,
+    placeholder,
+    initialValue: current.join(", "),
+  });
+  if (p.isCancel(input)) return null;
+  return (input ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+function onOff(v: boolean): string {
+  return v ? "on" : "off";
+}
+
+async function cmdConfig() {
+  p.intro(`live-tv — Settings  (${configPath()})`);
+
+  for (;;) {
+    const langs = config.languages.length
+      ? config.languages.join(", ")
+      : `auto: ${effectiveLanguages(config).join(", ")}`;
+    const choice = await p.select({
+      message: "What do you want to change?",
+      options: [
+        option("sport", "🏅 Default sport", loadPrefs().defaultCategory ?? "none"),
+        option("languages", "🗣  Preferred stream languages", langs),
+        option("teams", "★ Favourite teams", `${config.favorites.teams.length} set`),
+        option(
+          "leagues",
+          "★ Favourite leagues / competitions",
+          `${config.favorites.leagues.length} set`,
+        ),
+        option(
+          "notify",
+          "🔔 Notify before favourite matches",
+          `${config.notify.minutesBefore} min`,
+        ),
+        option(
+          "probe",
+          "🧪 Check HLS quality and liveness (experimental)",
+          onOff(config.experimental.hlsProbe),
+        ),
+        option("dead", "🚫 Hide offline streams", onOff(config.streams.hideDead)),
+        option("done", "✓  Done"),
+      ],
+      maxItems: visibleItems(),
+    });
+    if (p.isCancel(choice) || choice === "done") break;
+
+    if (choice === "sport") {
+      await pickDefaultSport();
+      continue;
+    } else if (choice === "languages") {
+      const list = await editList(
+        "Preferred languages, most wanted first (codes or names, empty = system):",
+        config.languages,
+        "pl, en",
+      );
+      if (list === null) continue;
+      const parsed = parseLanguageList(list);
+      const unknown = list.filter((x) => parseLanguageList([x]).length === 0);
+      if (unknown.length) p.log.warn(`Ignored unknown language(s): ${unknown.join(", ")}`);
+      config.languages = parsed;
+    } else if (choice === "teams") {
+      const list = await editList(
+        "Favourite teams (comma-separated):",
+        config.favorites.teams,
+        "Legia, Real Madrid",
+      );
+      if (list === null) continue;
+      config.favorites.teams = list;
+    } else if (choice === "leagues") {
+      const list = await editList(
+        "Favourite leagues or competitions (comma-separated, matched as text):",
+        config.favorites.leagues,
+        "Ekstraklasa, Champions League, NBA",
+      );
+      if (list === null) continue;
+      config.favorites.leagues = list;
+    } else if (choice === "notify") {
+      const input = await p.text({
+        message: "Minutes before kick-off to notify (used by `livetv notify`):",
+        initialValue: String(config.notify.minutesBefore),
+        validate: (v) => (/^\d+$/.test((v ?? "").trim()) ? undefined : "Enter a whole number"),
+      });
+      if (p.isCancel(input)) continue;
+      config.notify.minutesBefore = parseInt(input, 10);
+    } else if (choice === "probe") {
+      config.experimental.hlsProbe = !config.experimental.hlsProbe;
+    } else if (choice === "dead") {
+      config.streams.hideDead = !config.streams.hideDead;
+    }
+    saveConfig(config);
+    p.log.success("Saved.");
   }
 
-  savePrefs({ ...prefs, defaultCategory: choice as string | null });
-  p.outro(`Saved. Default sport: ${choice ?? "none"}`);
+  p.outro(`Settings file: ${configPath()}`);
+}
+
+function printConfig() {
+  console.log(`# ${configPath()}`);
+  console.log(JSON.stringify(config, null, 2));
+  if (config.languages.length === 0) {
+    console.log(`# languages: auto → ${effectiveLanguages(config).join(", ")}`);
+  }
+}
+
+// ─── Favourites & notifications ───────────────────────────────────────────────
+
+function cmdFav(sub: string | undefined, rest: string[]) {
+  const usage =
+    "Usage: livetv fav list\n       livetv fav add team|league <name>\n       livetv fav rm team|league <name>";
+  if (!sub || sub === "list") {
+    const { teams, leagues } = config.favorites;
+    console.log(`Teams:   ${teams.length ? teams.join(", ") : "(none)"}`);
+    console.log(`Leagues: ${leagues.length ? leagues.join(", ") : "(none)"}`);
+    return;
+  }
+  const [kind, ...nameParts] = rest;
+  const name = nameParts.join(" ").trim();
+  const key =
+    kind === "team" || kind === "teams"
+      ? "teams"
+      : kind === "league" || kind === "leagues"
+        ? "leagues"
+        : null;
+  if ((sub !== "add" && sub !== "rm" && sub !== "remove") || !key || !name) {
+    console.error(usage);
+    process.exit(1);
+  }
+  const list = config.favorites[key];
+  config.favorites[key] = sub === "add" ? addFavorite(list, name) : removeFavorite(list, name);
+  if (config.favorites[key].length === list.length) {
+    console.log(
+      sub === "add" ? `"${name}" is already a favourite.` : `"${name}" was not a favourite.`,
+    );
+    return;
+  }
+  saveConfig(config);
+  console.log(`${sub === "add" ? "Added" : "Removed"} ${key.slice(0, -1)} "${name}".`);
+}
+
+function startsIn(event: LiveEvent, now = Date.now()): string {
+  if (!event.startsAt) return "soon";
+  const min = Math.round((Date.parse(event.startsAt) - now) / 60_000);
+  return min <= 0 ? "now" : `in ${min} min`;
+}
+
+async function notifyOnce(sources: string[], notified: Map<string, number>): Promise<number> {
+  const events = await fetchEvents(sources);
+  const due = upcomingFavorites(events, config.favorites, config.notify.minutesBefore);
+  let sent = 0;
+  for (const e of due) {
+    if (notified.has(e.id)) continue;
+    const fav = matchFavorite(e, config.favorites);
+    const title = `★ ${e.name}`;
+    const body = `Starts ${startsIn(e)}${e.time ? ` (${e.time})` : ""} · ${e.sport}${fav ? ` · ${fav}` : ""}`;
+    const ok = await sendNotification(title, body);
+    console.log(
+      `${new Date().toLocaleTimeString()}  ${ok ? "🔔" : "(no notifier)"} ${title} — ${body}`,
+    );
+    notified.set(e.id, Date.now());
+    sent++;
+  }
+  saveNotified(notified);
+  return sent;
+}
+
+async function cmdNotify(once: boolean, intervalMin: number) {
+  const { teams, leagues } = config.favorites;
+  if (teams.length + leagues.length === 0) {
+    console.error(
+      "No favourites yet. Add some first, e.g.:\n  livetv fav add team Legia\n  livetv fav add league Ekstraklasa",
+    );
+    process.exit(1);
+  }
+  const sources = nonInteractiveSources();
+  const notified = loadNotified();
+  if (once) {
+    await notifyOnce(sources, notified);
+    return;
+  }
+  console.log(
+    `Watching ${teams.length} team(s) and ${leagues.length} league(s); alerting ${config.notify.minutesBefore} min before kick-off. ` +
+      `Checking every ${intervalMin} min — Ctrl+C to stop.`,
+  );
+  for (;;) {
+    try {
+      await notifyOnce(sources, notified);
+    } catch (err) {
+      console.error(`check failed: ${(err as Error).message}`);
+    }
+    await new Promise((r) => setTimeout(r, intervalMin * 60_000));
+  }
 }
 
 // ─── Interactive helpers ───────────────────────────────────────────────────────
@@ -577,10 +815,11 @@ async function pickEvent(events: LiveEvent[]): Promise<LiveEvent | null> {
     return null;
   }
 
-  const sorted = sortEvents(events);
+  const sorted = pinFavorites(sortEvents(events), config.favorites);
+  const favCount = sorted.filter((e) => isFavorite(e, config.favorites)).length;
   const choice = await p.select({
-    message: `Select an event  (${sorted.length} shown):`,
-    options: sorted.map((e) => option(e.id, formatEvent(e))),
+    message: `Select an event  (${sorted.length} shown${favCount ? `, ★ ${favCount} favourite` : ""}):`,
+    options: sorted.map((e) => option(e.id, formatEvent(e, isFavorite(e, config.favorites)))),
     maxItems: visibleItems(),
   });
 
@@ -612,16 +851,25 @@ async function pickStream(event: LiveEvent, aceAvailable: boolean): Promise<void
     return;
   }
 
+  const opts = streamOptions();
   const hasWebEmbeds = detail.streams.some((s) => s.type === "webplayer");
-  if (hasWebEmbeds) spin.start("Extracting HLS from web embeds…");
-  const resolved = await resolveStreamsAsync(detail.streams);
-  if (hasWebEmbeds) spin.stop("Done");
+  if (hasWebEmbeds) {
+    spin.start(
+      opts.probe ? "Extracting and checking HLS streams…" : "Extracting HLS from web embeds…",
+    );
+  }
+  const { streams: resolved, hiddenDead } = await prepareStreams(detail.streams, opts);
+  if (hasWebEmbeds) {
+    spin.stop(hiddenDead > 0 ? `Done — hid ${hiddenDead} offline stream(s)` : "Done");
+  }
 
   const streamChoice = await p.select({
-    message: "Select a stream:",
-    options: resolved.map((s, i) =>
-      option(i, s.isExternal ? `🌐 ${s.name}` : `▶  ${s.name}`, s.description),
-    ),
+    message: `Select a stream  (languages: ${opts.languages.join(", ")}):`,
+    options: resolved.map((s, i) => {
+      const tags = streamTags(s);
+      const icon = s.isExternal ? "🌐" : s.status === "ok" ? "✅" : "▶ ";
+      return option(i, `${icon} ${s.name}${tags ? `  ${tags}` : ""}`, s.description);
+    }),
     maxItems: visibleItems(),
   });
 
@@ -849,8 +1097,22 @@ if (command === "--preset" && args[0]) {
       await cmdStreams(args[0]);
       break;
     case "config":
-      await cmdConfig();
+      if (args[0] === "path") console.log(configPath());
+      else if (args[0] === "show") printConfig();
+      else await cmdConfig();
       break;
+    case "fav":
+    case "favorites":
+      cmdFav(args[0], args.slice(1));
+      break;
+    case "notify": {
+      const interval = parseInt(parseFlag("--interval") ?? "5", 10);
+      await cmdNotify(
+        args.includes("--once"),
+        Number.isFinite(interval) && interval > 0 ? interval : 5,
+      );
+      break;
+    }
     case "help":
       cmdHelp();
       break;

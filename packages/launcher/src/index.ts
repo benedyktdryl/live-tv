@@ -267,6 +267,9 @@ const NO_ENGINE_COMMANDS = new Set([
   "list",
   "streams",
   "config",
+  "fav",
+  "favorites",
+  "notify",
 ]);
 
 async function main(): Promise<void> {

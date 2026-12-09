@@ -11,3 +11,8 @@ export * from "./text.js";
 export * from "./time.js";
 export * from "./merge.js";
 export * from "./update.js";
+export * from "./language.js";
+export * from "./config.js";
+export * from "./stream-probe.js";
+export * from "./favorites.js";
+export * from "./notify.js";

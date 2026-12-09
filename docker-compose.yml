@@ -34,6 +34,14 @@ services:
       # the device running Stremio: for a TV use http://<this-machine-LAN-IP>:6878
       ACE_PUBLIC_URL: ${ACE_PUBLIC_URL:-http://127.0.0.1:6878}
       PORT: "7000"
+      # Preferred stream languages (e.g. pl,en) and the HLS check toggle
+      LIVETV_LANGUAGES: ${LIVETV_LANGUAGES:-}
+      LIVETV_HLS_PROBE: ${LIVETV_HLS_PROBE:-1}
+      # Share favourites with the CLI: uncomment and point at your settings dir
+      # (livetv config path), e.g. "$HOME/Library/Application Support/live-tv"
+      # LIVETV_CONFIG_DIR: /config
+    # volumes:
+    #   - ${LIVETV_HOST_CONFIG_DIR}:/config:ro
     depends_on:
       acestream:
         condition: service_healthy

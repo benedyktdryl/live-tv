@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "fs";
 import path from "path";
 import { parseDlhdScheduleFromHtml, dlhdEventNativeId, isDlhdLive } from "./dlhd.js";
+import { languageFromChannel } from "../language.js";
 
 const FIXTURES = path.join(import.meta.dir, "../__fixtures__");
 
@@ -55,3 +57,14 @@ if (process.env.SKIP_DLHD_INTEGRATION !== "1") {
     }, 30_000);
   });
 }
+
+describe("dlhd stream language", () => {
+  test("most named channels carry a language", () => {
+    const html = readFileSync(path.join(FIXTURES, "dlhd-schedule.html"), "utf8");
+    const channels = parseDlhdScheduleFromHtml(html)
+      .flatMap((e) => e.channels)
+      .filter((c) => !/extra stream|backup stream|not listed/i.test(c.name));
+    const known = channels.filter((c) => languageFromChannel(c.name) !== null);
+    expect(known.length / channels.length).toBeGreaterThan(0.7);
+  });
+});

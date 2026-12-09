@@ -1,5 +1,10 @@
-import { CATEGORIES, categorizeEvent } from "@live-tv/core";
-import type { LiveEvent } from "@live-tv/core";
+import { CATEGORIES, categorizeEvent, isFavorite, pinFavorites } from "@live-tv/core";
+import type { Favorites, LiveEvent } from "@live-tv/core";
+
+/** Genre option listing only favourite teams/leagues. */
+export const FAVORITES_GENRE = "★ Favourites";
+
+const NO_FAVORITES: Favorites = { teams: [], leagues: [] };
 
 /** Stremio requests catalogs in pages; it asks for the next page via `skip`. */
 export const CATALOG_PAGE_SIZE = 100;
@@ -21,9 +26,9 @@ export interface StremioMeta {
   releaseInfo?: string;
 }
 
-/** Genre values offered in Stremio's filter dropdown: sport categories, then sources. */
+/** Genre values offered in Stremio's filter dropdown: favourites, sport categories, then sources. */
 export function genreOptions(sourceIds: string[]): string[] {
-  return [...CATEGORIES.map((c) => c.name), "Other", ...sourceIds];
+  return [FAVORITES_GENRE, ...CATEGORIES.map((c) => c.name), "Other", ...sourceIds];
 }
 
 /** Apply Stremio catalog extras (genre, search, skip) to the event list. */
@@ -31,10 +36,13 @@ export function filterCatalog(
   events: LiveEvent[],
   extra: CatalogExtra | undefined,
   sourceIds: string[],
+  favorites: Favorites = NO_FAVORITES,
 ): LiveEvent[] {
-  let filtered = events;
+  let filtered = pinFavorites(events, favorites);
 
-  if (extra?.genre) {
+  if (extra?.genre === FAVORITES_GENRE) {
+    filtered = filtered.filter((e) => isFavorite(e, favorites));
+  } else if (extra?.genre) {
     const g = extra.genre.toLowerCase();
     if (sourceIds.includes(g)) {
       filtered = filtered.filter(
@@ -61,7 +69,7 @@ export function filterCatalog(
   return filtered.slice(skip, skip + CATALOG_PAGE_SIZE);
 }
 
-export function toMeta(event: LiveEvent, sourceName: string): StremioMeta {
+export function toMeta(event: LiveEvent, sourceName: string, favorite = false): StremioMeta {
   const when = event.isLive
     ? "🔴 LIVE"
     : [event.date ? `📅 ${event.date}` : "⏳ Upcoming", event.time ? `⏰ ${event.time}` : null]
@@ -70,7 +78,7 @@ export function toMeta(event: LiveEvent, sourceName: string): StremioMeta {
   return {
     id: event.id,
     type: "tv",
-    name: event.name,
+    name: favorite ? `★ ${event.name}` : event.name,
     ...(event.posterUrl ? { poster: event.posterUrl } : {}),
     posterShape: "landscape",
     genres: [categorizeEvent(event.sport), event.sport, sourceName].filter(Boolean),

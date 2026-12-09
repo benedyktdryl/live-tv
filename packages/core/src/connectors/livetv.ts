@@ -2,6 +2,7 @@ import { parse } from "node-html-parser";
 import { fetchHtml } from "../http.js";
 import { toCompositeId } from "../ids.js";
 import { parseUtcOffset, wallClockToUtc } from "../time.js";
+import { languageFromName } from "../language.js";
 import type { EventDetail, LiveEvent, StreamLink } from "../types.js";
 import type { SourceConnector } from "./types.js";
 
@@ -130,6 +131,20 @@ export function parseEventListFromHtml(html: string, baseUrl = BASE_URL): LiveEv
   return tagLivetvEvents(events);
 }
 
+type HtmlNode = ReturnType<typeof parse>;
+
+/** The link's flag image carries the language name in `title` ("English"). */
+function linkLanguage(table: HtmlNode): string | null {
+  const flag = table.querySelector("img[src*='linkflag']");
+  return languageFromName(flag?.getAttribute("title"));
+}
+
+/** Link votes, rendered as "95%" in `td.rate`. */
+function linkRating(table: HtmlNode): number | null {
+  const m = table.querySelector("td.rate")?.text.match(/(\d{1,3})\s*%/);
+  return m ? Math.min(100, parseInt(m[1], 10)) : null;
+}
+
 export function parseStreamLinksFromHtml(html: string, baseUrl = BASE_URL): StreamLink[] {
   return parseStreamLinks(parse(html), baseUrl);
 }
@@ -147,9 +162,10 @@ function parseStreamLinks(root: ReturnType<typeof parse>, baseUrl = BASE_URL): S
 
     const bitrateTd = table.querySelector("td.bitrate");
     const bitrate = bitrateTd?.text?.trim() || null;
+    const meta = { language: linkLanguage(table), rating: linkRating(table) };
 
     if (href.startsWith("acestream://")) {
-      streams.push({ type: "acestream", url: href, bitrate, provider: "AceStream" });
+      streams.push({ type: "acestream", url: href, bitrate, provider: "AceStream", ...meta });
     } else if (href.includes("youtub")) {
       const youtubeIdMatch = href.match(/[?&](?:v=|c=)([A-Za-z0-9_-]{11})/);
       const videoId = youtubeIdMatch ? youtubeIdMatch[1] : null;
@@ -159,13 +175,20 @@ function parseStreamLinks(root: ReturnType<typeof parse>, baseUrl = BASE_URL): S
           url: `https://www.youtube.com/watch?v=${videoId}`,
           bitrate,
           provider: "YouTube",
+          ...meta,
         });
       }
     } else if (href.includes("webplayer") || href.includes("alieztv") || href.includes("ifr")) {
       let provider = "Web";
       if (href.includes("alieztv")) provider = "Aliez";
       else if (href.includes("voodc")) provider = "Voodc";
-      streams.push({ type: "webplayer", url: absoluteUrl(href, baseUrl), bitrate, provider });
+      streams.push({
+        type: "webplayer",
+        url: absoluteUrl(href, baseUrl),
+        bitrate,
+        provider,
+        ...meta,
+      });
     }
   }
 

@@ -8,6 +8,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import pkg from "../../../package.json" with { type: "json" };
+import { statePath, writeJsonFile } from "./config.js";
 
 export const VERSION: string = pkg.version;
 
@@ -85,8 +86,8 @@ interface UpdateCache {
   latest: string;
 }
 
-function cachePath(): string {
-  return path.join(os.homedir(), ".config", "live-tv", "update-check.json");
+function cachePath(forWrite = false): string {
+  return statePath("update-check.json", forWrite);
 }
 
 function readCache(): UpdateCache | null {
@@ -100,8 +101,7 @@ function readCache(): UpdateCache | null {
 
 function writeCache(c: UpdateCache): void {
   try {
-    fs.mkdirSync(path.dirname(cachePath()), { recursive: true });
-    fs.writeFileSync(cachePath(), JSON.stringify(c));
+    writeJsonFile(cachePath(true), c);
   } catch {
     // best effort
   }
@@ -109,7 +109,7 @@ function writeCache(c: UpdateCache): void {
 
 /**
  * Returns the newer version available on GitHub, or null. Hits the network at
- * most once a day (cached in ~/.config/live-tv/update-check.json), never throws,
+ * most once a day (cached in update-check.json in the config dir), never throws,
  * and is disabled by LIVETV_NO_UPDATE_CHECK=1.
  */
 export async function checkForUpdate(
