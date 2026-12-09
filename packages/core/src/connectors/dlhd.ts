@@ -172,6 +172,7 @@ export const dlhdConnector: SourceConnector = {
   id: DLHD_SOURCE_ID,
   displayName: "DaddyLive (DLHD)",
   baseUrl: BASE_URL,
+  baseUrlEnv: "DLHD_BASE_URL",
   async listEvents() {
     return toLiveEvents(await loadSchedule());
   },

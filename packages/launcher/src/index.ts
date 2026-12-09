@@ -256,11 +256,35 @@ See docs/ENGINE-REDISTRIBUTION.md for licensing notes.
 `);
 }
 
+const NO_ENGINE_COMMANDS = new Set([
+  "--version",
+  "-v",
+  "version",
+  "update",
+  "help",
+  "--help",
+  "-h",
+  "list",
+  "streams",
+  "config",
+]);
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (argv[0] === "--supervisor-help") {
     printSupervisorHelp();
     process.exit(0);
+  }
+
+  // Commands that never play a stream: run the CLI directly, no engine needed.
+  if (argv[0] && NO_ENGINE_COMMANDS.has(argv[0])) {
+    const { cmd, args } = cliPathAndArgs(argv);
+    const proc = Bun.spawn([cmd, ...args], {
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    process.exit((await proc.exited) ?? 1);
   }
 
   const skipDocker =

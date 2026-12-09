@@ -12,11 +12,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          # Pinned: Bun >= 1.4.0 writes a stray newline after Enter in raw-mode
+          # prompts, which breaks @clack redraws (duplicated / drifting lists).
+          # scripts/tty-smoke.py guards against this before any bump.
+          bun-version-file: .bun-version
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -35,3 +38,6 @@ jobs:
         env:
           # Allow the integration smoke test to reach livetv.sx
           LIVETV_BASE_URL: https://livetv.sx
+
+      - name: TTY prompt smoke test
+        run: python3 scripts/tty-smoke.py

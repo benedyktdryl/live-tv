@@ -20,6 +20,13 @@ import {
   fitLabel,
   displayWidth,
   aceStreamUrl,
+  VERSION,
+  checkForUpdate,
+  fetchLatestRelease,
+  compareVersions,
+  selfUpdate,
+  isDevRuntime,
+  releaseRepo,
 } from "@live-tv/core";
 import type { LiveEvent } from "@live-tv/core";
 // @clack/prompts exports Option<V> but not under that name publicly, so define locally
@@ -113,7 +120,7 @@ function cmdHelp() {
   };
 
   console.log(`
-${c.bold("live-tv")}  ${c.dim("— multi-source sports streaming CLI")}
+${c.bold("live-tv")} ${c.dim(`v${VERSION}`)}  ${c.dim("— multi-source sports streaming CLI")}
 
 ${c.bold("USAGE")}
   ${c.cyan("livetv")}                                   Interactive picker
@@ -126,6 +133,9 @@ ${c.bold("USAGE")}
   ${c.cyan("livetv streams")} ${c.yellow("<source:id>")}              Print resolved stream URLs as JSON
   ${c.dim("Legacy bare ids")}  ${c.yellow("371315132")} → treated as ${c.yellow("livetv:371315132")}
   ${c.cyan("livetv config")}                            Set default sport (saved to prefs)
+  ${c.cyan("livetv update")}                            Download and install the latest release
+  ${c.cyan("livetv update --check")}                    Only check whether a newer release exists
+  ${c.cyan("livetv --version")}                         Print version
   ${c.cyan("livetv help")}                              Show this help
 
 ${c.bold("LIST FLAGS")}
@@ -174,12 +184,12 @@ ${c.bold("SOURCES")}
 
 ${c.bold("ENVIRONMENT")}
   ${c.yellow("LIVE_TV_SOURCES")}      Comma-separated source ids (same as --sources)
-  ${c.yellow("LIVETV_BASE_URL")}    Override livetv.sx base URL
-  ${c.yellow("BUFFSPORTS_BASE_URL")}  Override BuffStreams base URL
-  ${c.yellow("DLHD_BASE_URL")}      Override DLHD base URL
-  ${c.yellow("STRUMYK_BASE_URL")}   Override Strumyk base URL
+${listConnectors()
+  .map((conn) => `  ${c.yellow(conn.baseUrlEnv.padEnd(20))} Override ${conn.displayName} base URL`)
+  .join("\n")}
   ${c.yellow("ACE_ENGINE_HOST")}    AceStream engine host     ${c.dim("(default: 127.0.0.1)")}
   ${c.yellow("ACE_ENGINE_PORT")}    AceStream engine port     ${c.dim("(default: 6878)")}
+  ${c.yellow("LIVETV_NO_UPDATE_CHECK")}  Set to 1 to skip the daily new-version check
 `);
 }
 
@@ -380,6 +390,51 @@ async function cmdStreams(eventId: string) {
   }
   const resolved = await resolveStreamsAsync(detail.streams);
   console.log(JSON.stringify(resolved, null, 2));
+}
+
+async function cmdVersion() {
+  console.log(`livetv ${VERSION}`);
+  const newer = await checkForUpdate().catch(() => null);
+  if (newer) console.log(`A newer version is available: ${newer} — run \`livetv update\``);
+}
+
+async function cmdUpdate(checkOnly: boolean) {
+  let release: Awaited<ReturnType<typeof fetchLatestRelease>>;
+  try {
+    release = await fetchLatestRelease(10_000);
+  } catch (err) {
+    console.error(`Could not check GitHub releases: ${(err as Error).message}`);
+    process.exit(1);
+  }
+  if (compareVersions(release.version, VERSION) <= 0) {
+    console.log(`livetv ${VERSION} is up to date (latest release: ${release.tag}).`);
+    return;
+  }
+  console.log(`New version available: ${VERSION} → ${release.version}\n  ${release.url}`);
+  if (checkOnly) return;
+
+  if (isDevRuntime()) {
+    console.log("\nRunning from source (bun) — update with: git pull && bun install");
+    return;
+  }
+  if (process.platform === "win32") {
+    console.log(
+      `\nOn Windows, rerun the installer in PowerShell:\n  irm https://raw.githubusercontent.com/${releaseRepo()}/main/scripts/install-livetv.ps1 | iex`,
+    );
+    return;
+  }
+
+  const spin = p.spinner();
+  spin.start(`Downloading ${release.tag}…`);
+  try {
+    const result = await selfUpdate(release);
+    spin.stop(`Updated ${result.from} → ${result.to}`);
+    for (const f of result.replaced) console.log(`  ${f}`);
+  } catch (err) {
+    spin.stop("Update failed");
+    console.error((err as Error).message);
+    process.exit(1);
+  }
 }
 
 async function cmdConfig() {
@@ -657,8 +712,23 @@ async function runWithPreset(preset: FilterPreset, sourceIds: string[]): Promise
   await pickStream(event, aceAvailable);
 }
 
+/** Start the daily new-version check in the background; show the result later. */
+function startUpdateCheck(): () => void {
+  let newer: string | null = null;
+  checkForUpdate()
+    .then((v) => {
+      newer = v;
+    })
+    .catch(() => {});
+  return () => {
+    if (newer)
+      p.log.info(`⬆  livetv ${newer} is available (you have ${VERSION}) — run: livetv update`);
+  };
+}
+
 async function interactive(): Promise<void> {
-  p.intro("live-tv — Sports Stream Picker");
+  p.intro(`live-tv ${VERSION} — Sports Stream Picker`);
+  const showUpdateNotice = startUpdateCheck();
 
   const prefs = loadPrefs();
   const sourceIds = await pickSources(prefs);
@@ -668,6 +738,7 @@ async function interactive(): Promise<void> {
   }
 
   const { aceAvailable, allEvents } = await startup(sourceIds);
+  showUpdateNotice();
 
   // ── Step 1: Sport filter ──────────────────────────────────────────────────
 
@@ -750,6 +821,10 @@ if (command === "--preset" && args[0]) {
   await runWithPreset(preset, nonInteractiveSources());
 } else if (command === "--help" || command === "-h") {
   cmdHelp();
+} else if (command === "--version" || command === "-v" || command === "version") {
+  await cmdVersion();
+} else if (command === "update") {
+  await cmdUpdate(args.includes("--check"));
 } else {
   switch (command) {
     case "list":

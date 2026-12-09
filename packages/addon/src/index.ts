@@ -7,6 +7,7 @@ import {
   defaultSourceIds,
   listConnectors,
   normalizeEventId,
+  VERSION,
 } from "@live-tv/core";
 import type { ResolvedStream } from "@live-tv/core";
 import { filterCatalog, genreOptions, toMeta } from "./catalog.js";
@@ -72,10 +73,12 @@ function sourceLabel(event: { source: string; alsoOn?: string[] }): string {
 
 const builder = new addonBuilder({
   id: "community.live-tv-multi",
-  version: "0.3.0",
+  version: VERSION,
   name: "live-tv Multi-Source Sports",
-  description:
-    "Live sports from livetv.sx, BuffStreams and DaddyLive (DLHD). AceStream and HLS play in Stremio; web embeds need a browser.",
+  description: `Live sports from ${listConnectors()
+    .filter((c) => SOURCE_IDS.includes(c.id))
+    .map((c) => c.displayName)
+    .join(", ")}. AceStream and HLS play in Stremio; web embeds need a browser.`,
   logo: "https://cdn.livetv861.me/img/icons/default.gif",
   background: "https://cdn.livetv861.me/img/desktop/ltvbg_1200.png",
   types: ["tv"],

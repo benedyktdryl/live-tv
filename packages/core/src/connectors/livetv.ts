@@ -216,6 +216,7 @@ export const livetvConnector: SourceConnector = {
   id: LIVETV_SOURCE_ID,
   displayName: "LiveTV.sx",
   baseUrl: BASE_URL,
+  baseUrlEnv: "LIVETV_BASE_URL",
   async listEvents() {
     const html = await fetchHtml(`${BASE_URL}${EVENTS_PATH}`, { insecureTls: true });
     return parseEventListFromHtml(html);

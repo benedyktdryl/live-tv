@@ -12,14 +12,25 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          # Pinned: Bun >= 1.4.0 writes a stray newline after Enter in raw-mode
+          # prompts, which breaks @clack redraws (duplicated / drifting lists).
+          # scripts/tty-smoke.py guards against this before any bump.
+          bun-version-file: .bun-version
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Tag matches package.json version
+        run: |
+          want="v$(bun -e 'console.log(require("./package.json").version)')"
+          if [ "$want" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version ($want). Bump package.json first." >&2
+            exit 1
+          fi
 
       - name: Verify (typecheck, lint, test)
         run: |
@@ -33,6 +44,9 @@ jobs:
           SKIP_LIVETV_INTEGRATION: "1"
           SKIP_BUFFSPORTS_INTEGRATION: "1"
           SKIP_DLHD_INTEGRATION: "1"
+
+      - name: TTY prompt smoke test
+        run: python3 scripts/tty-smoke.py
 
       - name: Cross-compile CLI and supervisor
         run: bun run compile:release

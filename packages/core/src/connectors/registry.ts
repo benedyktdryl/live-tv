@@ -1,15 +1,14 @@
 import { buffsportsConnector } from "./buffsports.js";
 import { dlhdConnector } from "./dlhd.js";
 import { livetvConnector } from "./livetv.js";
-import { strumykConnector } from "./strumyk.js";
 import type { SourceConnector } from "./types.js";
 
-const CONNECTORS: SourceConnector[] = [
-  livetvConnector,
-  buffsportsConnector,
-  dlhdConnector,
-  strumykConnector,
-];
+/**
+ * The only place sources are wired in. Adding or removing a source means adding
+ * or deleting its adapter file and its line here; order sets merge priority
+ * (earlier wins as the primary listing of a merged match).
+ */
+const CONNECTORS: SourceConnector[] = [livetvConnector, buffsportsConnector, dlhdConnector];
 
 const byId = new Map(CONNECTORS.map((c) => [c.id, c]));
 

@@ -161,6 +161,7 @@ export const buffsportsConnector: SourceConnector = {
   id: BUFFSPORTS_SOURCE_ID,
   displayName: "BuffStreams",
   baseUrl: BASE_URL,
+  baseUrlEnv: "BUFFSPORTS_BASE_URL",
   async listEvents() {
     const html = await fetchHtml(`${BASE_URL}${SOCCER_PATH}`);
     return toLiveEvents(parseBuffsportsEventListFromHtml(html));

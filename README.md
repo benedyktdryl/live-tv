@@ -68,10 +68,13 @@ If you publish your own copy with the same release file names, set `LIVETV_INSTA
 
 | ID | Site | Notes |
 |----|------|--------|
-| `livetv` | [livetv.sx](https://livetv.sx) | AceStream, YouTube, Aliez/Voodc embeds |
-| `buffsports` | [buffsports.io](https://buffsports.io/watch-soccer) | Soccer schedule (SSR); player loads in browser |
-| `dlhd` | [dlhd.pk](https://dlhd.pk/) | DaddyLive schedule; per-channel stream pages |
-| `strumyk` | [strumyk.cfd](https://strumyk.cfd/) | **Currently offline** — domain no longer resolves; parser only tested on a synthetic fixture. Set `STRUMYK_BASE_URL` if you know a working mirror |
+| `livetv` | [livetv.sx](https://livetv.sx) | AceStream, YouTube, and web embeds resolved to direct HLS (Aliez, Voodc, tvope) |
+| `buffsports` | [buffsports.io](https://buffsports.io/watch-soccer) | Soccer schedule; player is session-bound, opens in a browser |
+| `dlhd` | [dlhd.pk](https://dlhd.pk/) | DaddyLive schedule (UK time); player is protected by a bot check, opens in a browser |
+
+The same match listed by several sources is merged into one entry (matching teams, start within 30 minutes) with the streams of all of them.
+
+**Adding or removing a source:** each source is one adapter in `packages/core/src/connectors/` implementing `SourceConnector` (`listEvents`, `getEventDetail`, `baseUrlEnv`). Register or unregister it in `connectors/registry.ts` — the CLI, add-on, help text and merging all read from there.
 
 Pick sources at CLI startup, or set once:
 
@@ -245,7 +248,6 @@ You now have a **live-tv Sports** catalog in your Board (100 events per page, fi
 | `LIVETV_BASE_URL` | `https://livetv.sx` | Switch to a mirror if the main domain is blocked |
 | `BUFFSPORTS_BASE_URL` | `https://buffsports.io` | BuffStreams base URL |
 | `DLHD_BASE_URL` | `https://dlhd.pk` | DaddyLive base URL |
-| `STRUMYK_BASE_URL` | `https://strumyk.cfd` | Strumyk base URL |
 | `PORT` | `7000` | Port for the add-on server |
 | `ACE_ENGINE_HOST` | `127.0.0.1` | AceStream engine host as seen by the add-on (use `acestream` with Docker Compose) |
 | `ACE_ENGINE_PORT` | `6878` | AceStream engine port |
@@ -325,7 +327,7 @@ livetv
 
 What it does:
 
-1. **Source picker** — choose livetv, BuffStreams, DLHD, Strumyk (saved in `~/.config/live-tv/prefs.json`)
+1. **Source picker** — choose livetv, BuffStreams, DLHD (saved in `~/.config/live-tv/prefs.json`)
 2. Checks if AceStream engine is available and warns you if not
 3. Fetches events from selected sources with a spinner
 4. Sport → day → optional search → event list — **live events first**, then by time:

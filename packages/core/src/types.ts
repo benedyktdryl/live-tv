@@ -1,7 +1,7 @@
 export interface LiveEvent {
   /** Composite id: `{source}:{nativeId}` */
   id: string;
-  /** Connector id (livetv, buffsports, dlhd, strumyk) */
+  /** Connector id (see connectors/registry.ts) */
   source: string;
   name: string;
   slug: string;
